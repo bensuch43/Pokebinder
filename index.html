@@ -667,7 +667,8 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
       <button type="button" class="btn" data-act="custom-card"><svg class="i sm"><use href="#i-plus"/></svg>Custom card</button>
     </form>
     <datalist id="set-list"></datalist>
-    <p class="small muted hidden" id="s-code-help" style="margin:0">Type the set code and number printed at the bottom of each card. Separate several with commas, e.g. <code>PBL 42, MEW 1, SVI 107/198</code>. Promos work too, e.g. <code>SVP 045</code>.</p>
+    <p class="small muted hidden" id="s-code-help" style="margin:0">Type the set code and number printed at the bottom of each card. Separate several with commas, e.g. <code>PBL 42, MEW 1, SVI 107/198</code>. Promos work too, e.g. <code>SVP 045</code>. Japanese, Chinese and Korean codes (<code>SV2a 151/165</code>) work with the Language box set to that language; on English, codes English doesn't know are tried against those languages too.</p>
+    <details class="hidden small" id="s-code-sets" style="margin:0"><summary class="muted" style="cursor:pointer">Set codes for this language</summary><pre id="s-code-list" class="mono" style="font-size:12px;max-height:220px;overflow:auto;margin:6px 0 0;white-space:pre-wrap;user-select:text"></pre></details>
     <label class="chk" id="s-unc-wrap" style="margin:0"><input type="checkbox" id="s-uncredited"><span>Also list every card with <b>no artist credit</b> to pick by eye (slower; TCGdex usually covers these) <small class="muted" id="s-unc-note"></small></span></label>
     <div class="statusline" id="s-status">English searches use the Pokémon TCG API plus TCGdex for anything newer or missing. Other languages use TCGdex. Offline? Results come from cards you've already synced.</div>
     <div class="row hidden" id="s-tools">
@@ -933,6 +934,27 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
   <div class="dlg-h"><h3 id="wn-title">What's new</h3><button class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-b" id="wn-body"></div>
   <div class="dlg-f"><button class="btn primary" data-close>Got it</button></div>
+</div></dialog>
+<dialog id="dlg-vexport"><div class="dlg">
+  <div class="dlg-h"><div><h3>Export stock</h3><p class="small muted" style="margin:2px 0 0">Choose which expansions to include.</p></div><button class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-b">
+    <fieldset><legend>Expansions</legend>
+      <div class="row" style="margin-bottom:6px"><button type="button" class="btn sm" id="vx-all">Select all</button><button type="button" class="btn sm" id="vx-none">Select none</button></div>
+      <div id="vx-sets" style="max-height:240px;overflow:auto"></div>
+      <div class="small muted" id="vx-count" role="status" style="margin-top:6px"></div>
+    </fieldset>
+    <fieldset><legend>Format</legend>
+      <div class="radio-cards">
+        <label><input type="radio" name="vx-fmt" value="csv" checked><span>CSV spreadsheet<small>Opens cleanly in Excel, one row per listing.</small></span></label>
+        <label><input type="radio" name="vx-fmt" value="txt"><span>Text list<small>Grouped by set, ready to paste into a message. Can copy to clipboard.</small></span></label>
+        <label><input type="radio" name="vx-fmt" value="link"><span>Share link<small>A read-only page with asking prices. Never shows what you paid.</small></span></label>
+      </div>
+      <div id="vx-opts-csv"><label class="chk"><input type="checkbox" id="vx-prices-csv" checked><span>Include prices<small class="muted">Asking and market price columns.</small></span></label>
+        <label class="chk"><input type="checkbox" id="vx-cost" checked><span>Include what I paid<small class="muted">Your cost column. Untick before sending the file to anyone.</small></span></label></div>
+      <div id="vx-opts-txt" class="hidden"><label class="chk"><input type="checkbox" id="vx-prices-txt" checked><span>Include asking prices</span></label></div>
+    </fieldset>
+  </div>
+  <div class="dlg-f"><button class="btn" data-close>Close</button><button class="btn hidden" id="vx-copy"><svg class="i sm"><use href="#i-copy"/></svg>Copy</button><button class="btn primary" id="vx-go">Download</button></div>
 </div></dialog>
 <dialog id="dlg-vclear"><div class="dlg">
   <div class="dlg-h"><h3>Clear vendor data</h3><button class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>

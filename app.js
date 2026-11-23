@@ -3,7 +3,7 @@
    CONFIG — change here, nothing else is environment-specific
    ========================================================================== */
 const CONFIG = {
-  version: '3.9.8',
+  version: '3.10.0',
   apiBase: 'https://api.pokemontcg.io/v2',
   pageSize: 250,           // API max
   maxRetries: 2,           // for 429 / 5xx, exponential back-off (then TCGdex takes over for searches)
@@ -68,6 +68,8 @@ const VSHORT = { normal:'', holo:'Holo', reverse:'Rev', first:'1st', pokeball:'P
    so they are never given a borrowed price: you set a value (typed in £, or $ straight from PriceCharting). */
 /* What's new: shown once after an update (newest first). Keep each list to three plain bullets. */
 const WHATS_NEW = [
+  { v:'3.10.0', items:['Printed-code search now works for Japanese, Chinese and Korean cards (e.g. SV2a 151/165): pick the language, or leave it on English and unknown codes are tried in those languages. "Set codes" under the search box lists what each language accepts.',
+    'Vendor → Stock → Export…: pick one or several expansions, then download a CSV or text list or share a link. Your cost price is optional in the CSV and never in a shared link.'] },
   { v:'3.9.8', items:['Cards from sets newer than the app (Delta Reign onwards) now link to TCGdex, so they get Cardmarket prices, holo / reverse versions and Poké Ball / Master Ball data. Refresh prices on Stock to fix cards you have already added.'] },
   { v:'3.9.7', items:['Deleting a collection, removing stock or voiding a ledger entry happens straight away, with Undo, instead of an "Are you sure?" step.',
     'Switching screens and vendor tabs eases across instead of jumping (off when Reduce Motion is on).',
@@ -1687,7 +1689,7 @@ async function fetchUncredited(onProgress, signal) {
 }
 /* "PBL 42, MEW 001, SVI 107/198, SWSH050, sv3pt5 1" → candidate API ids. Ambiguous codes try every match. */
 function parseCodes(text) {
-  const out = [], bad = [];
+  const out = [], bad = [], retry = [];   // retry: codes the English tables don't know — may be Japanese/Chinese/Korean
   for (const raw of text.split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).slice(0, 200)) {
     const t = raw.replace(/\s+/g, ' ');
     let m = t.match(/^([A-Za-z]{2,5}|PR-[A-Za-z]{2,4})[\s-]*([A-Za-z]{0,4}\d{1,4}[a-z]?)(?:\s*\/\s*[A-Za-z]*\d+)?$/);
@@ -1697,27 +1699,65 @@ function parseCodes(text) {
       sets = [...new Set([...(CODE_MAP[code] || []), ...(S.setsCache?.data || []).filter(x => (x.ptcgoCode || '').toUpperCase() === code).map(x => x.id)])];
       const asId = (S.setsCache?.data || []).find(x => x.id.toLowerCase() === m[1].toLowerCase());
       if (asId) sets.push(asId.id);
-      if (!sets.length) { bad.push(`${raw} (unknown set code ${code})`); continue; }
+      if (!sets.length) { retry.push(raw); continue; }
       const n0 = num.replace(/^([A-Za-z]*)0+(?=\d)/, '$1');
       const nums = [...new Set([num, n0, num.toUpperCase(), n0.toUpperCase(), code + num, code + n0])];
       out.push({ raw, ids:sets.flatMap(st => nums.map(n => `${st}-${n}`)) });
     } else if ((m = t.match(/^([a-z0-9.]+)[\s-]+([A-Za-z]{0,4}\d{1,4}[a-z]?)$/i))) {
       const n0 = m[2].replace(/^([A-Za-z]*)0+(?=\d)/, '$1');
-      out.push({ raw, ids:[...new Set([`${m[1].toLowerCase()}-${m[2]}`, `${m[1].toLowerCase()}-${n0}`])] });
-    } else bad.push(`${raw} (not recognised)`);
+      out.push({ raw, api:true, ids:[...new Set([`${m[1].toLowerCase()}-${m[2]}`, `${m[1].toLowerCase()}-${n0}`])] });
+    } else retry.push(raw);
   }
-  return { items:out, bad };
+  return { items:out, bad, retry };
 }
-async function codeSearch(text, onProgress, signal) {
+/* Printed codes in other languages ("SV2a 151/165", "CSV1C 001", "S12a-100"): matched against TCGdex's own set ids for
+   that language. Number matching ignores zero-padding. Nothing is guessed: an unknown code is reported. */
+const codeKey = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const CODE_FALLBACK = ['ja', 'zh-tw', 'zh-cn', 'ko'];   // tried, in this order, for codes English doesn't know
+function splitCode(raw) {
+  const m = String(raw).trim().replace(/\s+/g, ' ').match(/^([A-Za-z0-9][A-Za-z0-9.]{0,11}?)[\s\-_]+([A-Za-z]{0,4}\d{1,4}[A-Za-z]?)(?:\s*\/\s*[A-Za-z0-9]+)?(?:\s+[A-Za-z]{1,3})?$/);
+  return m ? { code:m[1], num:m[2] } : null;
+}
+async function tdCodeSearch(raws, langs, onProgress, signal) {
+  const missing = [], lists = {}, want = [];
+  for (const lg of langs) lists[lg] = await tdSetsList(lg, signal).catch(() => []);
+  for (const raw of raws) {
+    const p = splitCode(raw); if (!p) { missing.push(`${raw} (not recognised)`); continue; }
+    let hit = null, setSeen = false;
+    for (const lg of langs) {
+      for (const s of (lists[lg] || []).filter(s => codeKey(s.id) === codeKey(p.code))) {
+        setSeen = true;
+        const b = (await tdSet(lg, s.id, signal).catch(() => null))?.m?.[normNo(p.num)];
+        if (b) { hit = { lg, b, raw }; break; }
+      }
+      if (hit) break;
+    }
+    if (hit) want.push(hit); else missing.push(`${raw} (${setSeen ? 'no such card in that set' : 'unknown set code — see "Set codes" below'})`);
+  }
+  const byId = new Map();
+  for (const lg of [...new Set(want.map(w => w.lg))]) {
+    const briefs = [...new Map(want.filter(w => w.lg === lg).map(w => [w.b.id, w.b])).values()];
+    (await tdFull(briefs, lg, onProgress, signal)).forEach(c => byId.set(`${lg}:${c.tdId}`, c));
+  }
+  const results = [];
+  for (const w of want) { const c = byId.get(`${w.lg}:${w.b.id}`); if (c && !results.includes(c)) results.push(c); else if (!c) missing.push(`${w.raw} (TCGdex didn't return the card)`); }
+  return { results, missing };
+}
+async function codeSearch(text, onProgress, signal, lang = 'en') {
+  if (lang !== 'en') return tdCodeSearch(text.split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).slice(0, 200), [lang], onProgress, signal);
   await loadSets();
-  const { items, bad } = parseCodes(text);
+  const { items, bad, retry } = parseCodes(text);
   const ids = [...new Set(items.flatMap(i => i.ids))].filter(id => /^[A-Za-z0-9.-]{1,40}$/.test(id));
   const got = new Map();
   for (let i = 0; i < ids.length; i += CONFIG.priceBatch) {
     (await apiFetchAll('(' + ids.slice(i, i + CONFIG.priceBatch).map(id => `id:"${id}"`).join(' OR ') + ')', onProgress, signal)).forEach(c => got.set(c.id, c));
   }
   const results = [], missing = [...bad];
-  for (const it of items) { const hit = it.ids.map(id => got.get(id)).find(Boolean); if (hit) { if (!results.includes(hit)) results.push(hit); } else missing.push(`${it.raw} (no such card)`); }
+  for (const it of items) { const hit = it.ids.map(id => got.get(id)).find(Boolean); if (hit) { if (!results.includes(hit)) results.push(hit); } else if (it.api) retry.push(it.raw); else missing.push(`${it.raw} (no such card)`); }   // an id-style code ("S12a 001") may be Japanese
+  if (retry.length) {   // not an English code: try the Japanese, Chinese and Korean set lists
+    try { const r = await tdCodeSearch(retry, CODE_FALLBACK, onProgress, signal); results.push(...r.results); missing.push(...r.missing); }
+    catch (e) { if (e.name === 'AbortError') throw e; missing.push(...retry.map(t => `${t} (unknown set code; couldn't reach TCGdex to check other languages)`)); }
+  }
   return { results, missing };
 }
 function localSearch(mode, term) {
@@ -1751,10 +1791,25 @@ function openAdd() {
   if (!$('#s-term').value) $('#s-term').focus();
   loadSets();
 }
+const CODE_EG = { en:'e.g. PBL 42, MEW 1, SVI 107/198', ja:'e.g. SV2a 151/165, S12a 100', ko:'e.g. SV2a 151/165', 'zh-tw':'e.g. SV1V 001', 'zh-cn':'e.g. CSV1C 001' };
+function codeHelp() {
+  const code = $('#s-mode').value === 'code', lang = tdLang($('#s-lang').value);
+  if (code) $('#s-term').placeholder = CODE_EG[lang];
+  $('#s-code-help').classList.toggle('hidden', !code);
+  $('#s-code-sets').classList.toggle('hidden', !code); $('#s-code-sets').open = false; $('#s-code-list').textContent = '';
+}
+$('#s-lang').addEventListener('change', codeHelp);
+$('#s-code-sets').addEventListener('toggle', async e => {
+  if (!e.target.open) return; const lang = tdLang($('#s-lang').value), box = $('#s-code-list'); box.textContent = 'Loading…';
+  try {
+    if (lang === 'en') { await loadSets(); box.textContent = (S.setsCache?.data || []).filter(s => s.ptcgoCode).map(s => `${s.ptcgoCode}  ${s.name}`).join('\n') || 'No set list yet — connect and try again.'; }
+    else box.textContent = (await tdSetsList(lang)).map(s => `${s.id}  ${s.name}`).join('\n') || 'TCGdex returned no sets.';
+  } catch (err) { box.textContent = `Couldn't load the list (${err.message}).`; }
+});
 $('#s-mode').addEventListener('change', e => {
   const ph = { artist:'e.g. Yuka Morii', set:'e.g. Scarlet & Violet—151', name:'e.g. Pikachu or Rare Candy', code:'e.g. PBL 42, MEW 1, SVI 107/198', advanced:'e.g. artist:"Mitsuhiro Arita" rarity:"Rare Holo"' };
-  $('#s-code-help').classList.toggle('hidden', e.target.value !== 'code');
   $('#s-term').placeholder = ph[e.target.value];
+  codeHelp();
   $('#s-term').setAttribute('list', e.target.value === 'set' ? 'set-list' : '');
   $('#s-unc-wrap').classList.toggle('hidden', e.target.value !== 'artist');
 });
@@ -1779,8 +1834,9 @@ $('#form-search').addEventListener('submit', async e => {
   try {
     UI.search.missing = [];
     if (lang !== 'en') {   // other languages: TCGdex only
-      if (mode === 'code' || mode === 'advanced') { status.textContent = `${mode === 'code' ? 'Printed-code' : 'Advanced'} search is English-only. Use Artist, Expansion set or Card name for ${TD_LANGS[lang]} cards.`; btn.disabled = false; return; }
-      addTd(await tdSearch(mode, term, lang, tdProg, ac.signal));
+      if (mode === 'advanced') { status.textContent = `Advanced search is English-only. Use Artist, Expansion set, Card name or Printed code for ${TD_LANGS[lang]} cards.`; btn.disabled = false; return; }
+      if (mode === 'code') { const r = await codeSearch(term, tdProg, ac.signal, lang); results = r.results; UI.search.missing = r.missing; }
+      else addTd(await tdSearch(mode, term, lang, tdProg, ac.signal));
     } else {
       if (mode === 'code') { const r = await codeSearch(term, prog('Looking up'), ac.signal); results = r.results; UI.search.missing = r.missing; }
       else if (mode === 'set' && !(await loadSets(), (S.setsCache?.data || []).some(s => s.name.toLowerCase() === term.toLowerCase() || s.id.toLowerCase() === term.toLowerCase()))) {
@@ -1801,6 +1857,7 @@ $('#form-search').addEventListener('submit', async e => {
         results = [...results, ...(td.tdCards || [])]; tdCount += (td.tdCards || []).length;
       }
     }
+    if (mode === 'code') results.filter(c => c.src === 'tcgdex' && c.lang).forEach(c => UI.search.badges.set(c.id, LSHORT[c.lang === 'zh-tw' || c.lang === 'zh-cn' ? 'zh' : c.lang] || c.lang));
     if (wantGaps) extra = await fetchUncredited(prog('Uncredited cards'), ac.signal);
   } catch (e) {
     let err = e;
@@ -3289,6 +3346,7 @@ document.addEventListener('click', e => {
     case 'share-want': shareRows(rowsFor(active(), 'needed')); break;
     case 'labels': openLabels(t.dataset.src); break;
     case 'share-trade': shareStock(); break;
+    case 'vexport': openVendorExport(); break;
     case 'close-share': closeShare(); break;
     case 'copy-share': navigator.clipboard?.writeText(UI.shareText || '').then(() => toast('Copied to clipboard', 'success'), () => toast('Clipboard not available', 'error')); break;
     case 'bulk-own': case 'bulk-need': {

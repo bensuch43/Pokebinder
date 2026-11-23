@@ -84,7 +84,7 @@ const thumb = id => { const u = safeUrl(S.cards[id]?.img_s); return u ? `<img sr
 /* Card search for the vendor screens: printed code, or name across the Pokémon TCG API plus TCGdex for newer sets.
    If the old API is down, TCGdex answers on its own. Throws only when both are unreachable. */
 async function vendorSearch(term) {
-  if (/^([A-Za-z]{2,5}|PR-[A-Za-z]{2,4})[\s-]*[A-Za-z]{0,4}\d{1,4}/.test(term)) return (await codeSearch(term)).results;
+  if (/^([A-Za-z]{2,5}|PR-[A-Za-z]{2,4})[\s-]*[A-Za-z]{0,4}\d{1,4}/.test(term) || /^[A-Za-z]{1,3}\d[A-Za-z0-9.]{0,5}[\s-]+\d{1,4}/.test(term)) return (await codeSearch(term)).results;
   let pt = [], ptOk = true;
   try { pt = await apiFetchAll(buildQuery('name', term), null, null, 40); } catch { ptOk = false; }
   let td = [];
@@ -278,7 +278,7 @@ function stockHtml() {
         <button class="btn sm" data-vact="stock-refresh"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('refresh', 'sm')}Refresh prices</button>
         <button class="btn sm" data-act="labels">${ic('sticker', 'sm')}Price stickers</button>
         <button class="btn sm" data-act="share-trade"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('share', 'sm')}Share</button>
-        <button class="btn sm" data-vact="stock-csv"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('download', 'sm')}CSV</button>
+        <button class="btn sm" data-act="vexport"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('download', 'sm')}Export…</button>
         <button class="btn sm ghost" data-act="vclear">Clear vendor data…</button>
       </div></div>
     ${V.adding ? `<div style="margin-top:12px;padding:12px;border:1px dashed var(--line-2);border-radius:var(--r)"><b class="small">Add cards to stock</b> <span class="small muted">— search by name or printed code, then set quantity, condition and cost.</span><div style="margin-top:8px">${finderHtml('add', 'Card name or code, e.g. PBL 42')}</div></div>` : ''}
@@ -665,12 +665,63 @@ function shareStock() {
   const name = L().stall || 'For sale';
   shareRows(lots.map(l => ({ col:{ name }, c:{ ...S.cards[l.cardId], cardId:l.cardId, variant:l.v === 'normal' ? '' : l.v, lang:langOf(l) }, sp:l.q, own:true, price:lotAsk(l) })), 'sale');
 }
-function stockCsv() {
-  const head = ['card_id','name','printing','condition','language','set_name','set_id','number','rarity','quantity','cost_each_gbp','asking_each_gbp','market_each_gbp','price_date','added','source'];
-  const rows = Object.values(S.stock).map(l => { const c = S.cards[l.cardId] || {}, pi = priceOf(c, l.v);
-    return [l.cardId, c.name, VARIANTS[l.v], l.c, LANGS[langOf(l)], c.set_name, c.set_id, c.number, c.rarity, l.q, l.cost ?? '', lotAsk(l) ?? '', pi?.gbp != null ? pi.gbp.toFixed(2) : '', pi?.date || '', l.added, l.src].map(csvCell).join(','); });
-  return '﻿' + [head.join(','), ...rows].join('\r\n');
+function stockCsv(lots = Object.values(S.stock), o = {}) {
+  const prices = o.prices !== false, cost = o.cost !== false;   // cost = what you paid; never part of a shared list
+  const cols = [['card_id'], ['name'], ['printing'], ['condition'], ['language'], ['set_name'], ['set_id'], ['number'], ['rarity'], ['quantity'], ['cost_each_gbp', 'c'], ['asking_each_gbp', 'p'], ['market_each_gbp', 'p'], ['price_date', 'p'], ['added'], ['source']]
+    .filter(([, k]) => k === 'c' ? cost : k === 'p' ? prices : true).map(([h]) => h);
+  const rows = lots.map(l => { const c = S.cards[l.cardId] || {}, pi = priceOf(c, l.v), r = { card_id:l.cardId, name:c.name, printing:VARIANTS[l.v], condition:l.c, language:LANGS[langOf(l)], set_name:c.set_name, set_id:c.set_id, number:c.number, rarity:c.rarity, quantity:l.q,
+      cost_each_gbp:l.cost ?? '', asking_each_gbp:lotAsk(l) ?? '', market_each_gbp:pi?.gbp != null ? pi.gbp.toFixed(2) : '', price_date:pi?.date || '', added:l.added, source:l.src };
+    return cols.map(h => csvCell(r[h])).join(','); });
+  return '\uFEFF' + [cols.join(','), ...rows].join('\r\n');
 }
+/* Stock as a pasteable list, grouped by set (oldest first), e.g. "  2× 151  Charizard ex · Holo · NM · £12.00" */
+function stockText(lots, prices = true) {
+  const name = L().stall || 'For sale', copies = lots.reduce((n, l) => n + l.q, 0);
+  let out = `${name} — cards for sale (${lots.length} listing${lots.length === 1 ? '' : 's'}, ${copies} card${copies === 1 ? '' : 's'})\n${'='.repeat(Math.min(60, name.length + 30))}\n`, cur = null, total = 0;
+  for (const l of lots) { const c = S.cards[l.cardId] || {};
+    if (c.set_id !== cur) { out += `\n${c.set_name}${c.release_date ? ` (${c.release_date.slice(0, 4)})` : ''}\n`; cur = c.set_id; }
+    const ask = lotAsk(l); if (ask != null) total += ask * l.q;
+    out += `  ${l.q}× ${(c.number || '').padEnd(7)} ${c.name || l.cardId}${l.v && l.v !== 'normal' ? ` (${VARIANTS[l.v]})` : ''}${langOf(l) !== 'en' ? ` [${LSHORT[langOf(l)]}]` : ''}${l.c ? ' · ' + l.c : ''}${prices && ask != null ? ' · ' + GBP.format(ask) + (l.q > 1 ? ' each' : '') : ''}\n`; }
+  if (prices && total) out += `\nAll listed: ${GBP.format(total)} at asking price.\n`;
+  return out + `\nExported ${today()} from PokéBinder Studio\n`;
+}
+
+/* ---------- stock export: pick expansions, then CSV / text / share link ---------- */
+function openVendorExport() {
+  const lots = Object.values(S.stock).filter(l => S.cards[l.cardId]); if (!lots.length) { toast('Your stock is empty', 'warn'); return; }
+  const sets = new Map();
+  for (const l of lots) { const c = S.cards[l.cardId], e = sets.get(c.set_id) || { name:c.set_name, rel:c.release_date || '9999', lots:0, qty:0 }; e.lots++; e.qty += l.q; sets.set(c.set_id, e); }
+  const list = [...sets].sort((a, b) => a[1].rel.localeCompare(b[1].rel) || a[1].name.localeCompare(b[1].name));
+  $('#vx-sets').innerHTML = list.map(([id, e]) => `<label class="chk"><input type="checkbox" data-vx="${esc(id)}" checked><span>${esc(e.name)}<small class="muted">${e.rel < '9999' ? e.rel.slice(0, 4) + ' · ' : ''}${e.lots} listing${e.lots === 1 ? '' : 's'}, ${e.qty} card${e.qty === 1 ? '' : 's'}</small></span></label>`).join('');
+  vxUpdate(); $('#dlg-vexport').showModal();
+}
+const vxLots = () => { const on = new Set($$('[data-vx]:checked').map(x => x.dataset.vx));
+  return Object.values(S.stock).filter(l => S.cards[l.cardId] && on.has(S.cards[l.cardId].set_id)).sort((a, b) => SORTS.release(S.cards[a.cardId], S.cards[b.cardId])); };
+function vxUpdate() {
+  const lots = vxLots(), fmt = $('input[name=vx-fmt]:checked').value, n = lots.reduce((s, l) => s + l.q, 0), all = $$('[data-vx]').length, on = $$('[data-vx]:checked').length;
+  $('#vx-count').textContent = `${on} of ${all} expansion${all === 1 ? '' : 's'}: ${lots.length} listing${lots.length === 1 ? '' : 's'}, ${n} card${n === 1 ? '' : 's'}.`;
+  $('#vx-copy').classList.toggle('hidden', fmt === 'csv'); $('#vx-opts-csv').classList.toggle('hidden', fmt !== 'csv'); $('#vx-opts-txt').classList.toggle('hidden', fmt !== 'txt');
+  $('#vx-go').innerHTML = fmt === 'link' ? `${ic('share', 'sm')}Share link` : `${ic('download', 'sm')}Download`; $('#vx-go').disabled = $('#vx-copy').disabled = !lots.length;
+}
+const vxFile = ext => { const on = $$('[data-vx]:checked'), one = on.length === 1 ? S.cards[Object.values(S.stock).find(l => S.cards[l.cardId]?.set_id === on[0].dataset.vx)?.cardId]?.set_name : '';
+  return `PokeBinder_stock_${one ? fileSafe(one) + '_' : on.length < $$('[data-vx]').length ? on.length + 'sets_' : ''}${today()}.${ext}`; };
+const vxShare = lots => shareRows(lots.map(l => ({ col:{ name:L().stall || 'For sale' }, c:{ ...S.cards[l.cardId], cardId:l.cardId, variant:l.v === 'normal' ? '' : l.v, lang:langOf(l) }, sp:l.q, own:true, price:lotAsk(l) })), 'sale');
+document.addEventListener('change', e => { if (e.target.dataset?.vx !== undefined || e.target.name === 'vx-fmt') vxUpdate(); });
+$('#vx-all').addEventListener('click', () => { $$('[data-vx]').forEach(x => x.checked = true); vxUpdate(); });
+$('#vx-none').addEventListener('click', () => { $$('[data-vx]').forEach(x => x.checked = false); vxUpdate(); });
+$('#vx-go').addEventListener('click', () => {
+  const lots = vxLots(); if (!lots.length) return; const fmt = $('input[name=vx-fmt]:checked').value;
+  if (fmt === 'link') return vxShare(lots);
+  if (fmt === 'csv') download(vxFile('csv'), stockCsv(lots, { cost:$('#vx-cost').checked, prices:$('#vx-prices-csv').checked }), 'text/csv;charset=utf-8');
+  else download(vxFile('txt'), stockText(lots, $('#vx-prices-txt').checked), 'text/plain;charset=utf-8');
+  toast(`Exported ${lots.length} listing${lots.length === 1 ? '' : 's'}`, 'success');
+});
+$('#vx-copy').addEventListener('click', async () => {
+  const lots = vxLots(), fmt = $('input[name=vx-fmt]:checked').value; if (!lots.length) return;
+  try { await navigator.clipboard.writeText(fmt === 'link' ? await buildShareUrl(lots.map(l => ({ col:{ name:L().stall || 'For sale' }, c:{ ...S.cards[l.cardId], cardId:l.cardId, variant:l.v === 'normal' ? '' : l.v, lang:langOf(l) }, sp:l.q, own:true, price:lotAsk(l) })), true, 'sale') : stockText(lots, $('#vx-prices-txt').checked));
+    toast(fmt === 'link' ? 'Link copied — paste it into a message' : 'Copied to clipboard', 'success'); }
+  catch { toast('Clipboard not available — use Download instead', 'error'); }
+});
 function ledgerCsv(list) {
   const head = ['date','time','type','payment','status','card_id','name','printing','condition','language','set_name','number','direction','quantity','unit_gbp','cost_each_gbp','line_total_gbp','line_profit_gbp','transaction_total_gbp','transaction_id'];
   const rows = [];

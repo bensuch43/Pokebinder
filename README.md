@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.9.8
+# PokéBinder Studio v3.10.0
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,14 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.10.0: other-language codes and stock export
+
+- **Printed-code search in other languages.** Set the Language box to Japanese, Korean or Chinese and type the code as printed (`SV2a 151/165`, `S12a-100`). The code is matched against TCGdex's own set ids for that language; zero-padding and case don't matter. On English, codes English doesn't know are tried against Japanese, Chinese (Traditional, then Simplified) and Korean. The Vendor "Add stock" search does the same.
+- **Set codes list.** Under the search box, "Set codes for this language" shows every id TCGdex uses, so you can check what to type.
+- **Unverified:** TCGdex's non-English set ids were not checked against real printed codes (TCGdex can't be reached from where this was built). If a code you can read on a card is rejected, open the Set codes list for that language and tell me what it shows.
+- **Export stock.** Vendor → Stock → Export… lets you tick one or several expansions, then download a CSV (cost and prices optional), a text list grouped by set, or a share link (asking prices only, never cost).
+- Not built: a camera scanner. On iPhone, long-press the code box and use the built-in text scan instead (untested here).
 
 ## v3.9.8: new sets get TCGdex prices
 - **Bug:** cards found by printed code come from the Pokémon TCG API, which has no prices any more. They're linked to TCGdex (prices, holo / reverse, patterns) through a built-in table of set ids that ended at Pitch Black (ME05). Delta Reign (ME06) cards were never linked, so they showed Normal only and no price.
