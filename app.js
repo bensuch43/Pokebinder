@@ -3,7 +3,7 @@
    CONFIG — change here, nothing else is environment-specific
    ========================================================================== */
 const CONFIG = {
-  version: '3.10.0',
+  version: '3.11.0',
   apiBase: 'https://api.pokemontcg.io/v2',
   pageSize: 250,           // API max
   maxRetries: 2,           // for 429 / 5xx, exponential back-off (then TCGdex takes over for searches)
@@ -68,6 +68,9 @@ const VSHORT = { normal:'', holo:'Holo', reverse:'Rev', first:'1st', pokeball:'P
    so they are never given a borrowed price: you set a value (typed in £, or $ straight from PriceCharting). */
 /* What's new: shown once after an update (newest first). Keep each list to three plain bullets. */
 const WHATS_NEW = [
+  { v:'3.11.0', items:['Overview is split into Summary, Deals, Shopping and Reprints, so the budget planner is one tap away instead of below Deals.',
+    'Shopping list estimates now match Cardmarket: record what the Shopping Wizard quotes and budgets scale to it, postage included. Your 1 Dec check (17 cards: £9.96 here, £15.60 + £12 postage there) is already loaded.',
+    'Vendor searches mark cards you need, own or have in stock, and list them first. Sell and Trade can take a spare straight from a collection.'] },
   { v:'3.10.0', items:['Printed-code search now works for Japanese, Chinese and Korean cards (e.g. SV2a 151/165): pick the language, or leave it on English and unknown codes are tried in those languages. "Set codes" under the search box lists what each language accepts.',
     'Vendor → Stock → Export…: pick one or several expansions, then download a CSV or text list or share a link. Your cost price is optional in the CSV and never in a shared link.'] },
   { v:'3.9.8', items:['Cards from sets newer than the app (Delta Reign onwards) now link to TCGdex, so they get Cardmarket prices, holo / reverse versions and Poké Ball / Master Ball data. Refresh prices on Stock to fix cards you have already added.'] },
@@ -793,7 +796,9 @@ function renderProgress() {
   $('#sv-own').textContent = any ? GBP.format(t.value) : '—';
   $('#sv-own-s').textContent = any ? `${t.copies} cop${t.copies === 1 ? 'y' : 'ies'}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : 'Tap Refresh prices';
   $('#sv-need').textContent = any ? GBP.format(vn.gbp) : '—';
-  $('#sv-need-s').textContent = any ? `${base.length - own} needed${vn.unpriced ? ` · ${vn.unpriced} unpriced` : ''}` : '';
+  const M = buyModel(), buyN = M.n ? base.filter(c => !col.owned[c.id]).reduce((n, c) => { const g = priceOf(c)?.gbp; return g != null ? n + buyCost(g, M) : n; }, 0) : 0;
+  $('#sv-need-s').textContent = any ? `${base.length - own} needed${buyN ? ` · ≈ ${GBP.format(buyN)} to buy` : ''}${vn.unpriced ? ` · ${vn.unpriced} unpriced` : ''}` : '';
+  $('#sv-need-s').title = buyN ? 'Guide price above; “to buy” is the Cardmarket estimate from your Shopping Wizard checks, before postage' : '';
   const pl = $('#sv-pl');
   if (t.withPaid) { pl.textContent = (t.pl >= 0 ? '+' : '−') + GBP.format(Math.abs(t.pl)); pl.className = 'v ' + (t.pl >= 0 ? 'up' : 'down');
     $('#sv-pl-s').textContent = `on ${t.withPaid} cop${t.withPaid === 1 ? 'y' : 'ies'} · paid ${GBP.format(t.paid)}`; }
@@ -878,15 +883,37 @@ function listHtml(col) {
     </tbody></table></div></div>`;
 }
 
+/* Overview is split into sections so the Shopping list isn't buried under Deals. Summary shows a tile for each. */
+const OVTABS = { summary:'Summary', deals:'Deals', shop:'Shopping list', reprints:'Reprints' };
+const ovTab = () => OVTABS[UI.ovTab] ? UI.ovTab : OVTABS[S.settings.ovTab] ? S.settings.ovTab : 'summary';
+function setOvTab(tab) { UI.ovTab = S.settings.ovTab = OVTABS[tab] ? tab : 'summary'; save(); }
 function overviewHtml(col) {
+  const tab = ovTab(), d = dealsView(col), need = UI.layout.cards.filter(e => !col.owned[e.id]).length;
+  const cnt = n => n ? ` <span class="cnt">${n}</span>` : '';
+  const bar = `<div class="tabs ovtabs" role="tablist" aria-label="Overview sections">${[['summary', 'Summary'], ['deals', 'Deals' + cnt(d?.rows.length)], ['shop', 'Shopping' + cnt(need)], ['reprints', 'Reprints']]
+    .map(([k, n]) => `<button role="tab" data-act="ovtab" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>`;
+  const body = tab === 'deals' ? dealsHtml(col) : tab === 'shop' ? (completeHtml(col) || `<section class="panel"><h2>Shopping list</h2><p class="small muted" style="margin:0">Nothing to buy: every pocket in this collection is filled.</p></section>`)
+    : tab === 'reprints' ? reprintsHtml(col) : summaryHtml(col, d, need);
+  return `<div class="ov">${bar}${body}</div>`;
+}
+function summaryHtml(col, d, need) {
   const t = ownedTotals(col);
-  return `<div class="ov">${watchHtml(col)}${dealsHtml(col)}${completeHtml(col)}${reprintsHtml(col)}
+  let shop = '';
+  if (need) { UI.complete ||= { set:'all', budget:'' }; const set0 = UI.complete.set; UI.complete.set = 'all';
+    const { priced } = completeRows(col); UI.complete.set = set0; const M = buyModel(), g = priced.reduce((n, x) => n + x.gbp, 0);
+    shop = `≈ ${GBP.format(M.n ? priced.reduce((n, x) => n + buyCost(x.gbp, M), 0) : g)} for ${priced.length} card${priced.length === 1 ? '' : 's'}${M.n ? ' on Cardmarket' : ' at guide prices'}`; }
+  const tile = (tab, title, line, btn) => `<button type="button" class="ov-tile" data-act="ovtab" data-tab="${tab}"><span class="k">${title}</span><span class="v">${line}</span><span class="s">${btn} ›</span></button>`;
+  return `${watchHtml(col)}
+    <div class="ov-tiles">
+      ${tile('deals', 'Deals', d ? (d.rows.length ? `<b>${d.rows.length}</b> flagged${d.rows.some(x => x.isNew) ? ` · ${d.rows.filter(x => x.isNew).length} new` : ''}` : 'Nothing flagged') : 'Not scanned yet', d ? 'See deals' : 'Scan for deals')}
+      ${tile('shop', 'Shopping list', need ? shop : 'Nothing to buy', need ? 'Plan a budget' : 'Open')}
+    </div>
     <section class="panel"><div class="row" style="justify-content:space-between"><div><h2>Collection value</h2>
       <p class="muted small" style="margin:0">Recorded once a day from the latest prices you've fetched${col.history?.length ? ` · since ${esc(col.history[0].d)}` : ''}.</p></div>
       <div class="legend"><span>Owned value</span>${t.withPaid ? '<span class="paid">Paid</span>' : ''}</div></div>
       ${chartSvg(col.history || [])}</section>
-    <div class="row" style="justify-content:flex-end"><button class="btn sm" data-act="share-want"${UI.layout.cards.some(e => !col.owned[e.id]) ? '' : ' disabled'}>${ic('share', 'sm')}Share want list (${UI.layout.cards.filter(e => !col.owned[e.id]).length})</button></div>
-    ${setsHtml(col)}</div>`;
+    <div class="row" style="justify-content:flex-end"><button class="btn sm" data-act="share-want"${need ? '' : ' disabled'}>${ic('share', 'sm')}Share want list (${need})</button></div>
+    ${setsHtml(col)}`;
 }
 /* ==========================================================================
    DEALS — cards in this collection trading below their recent average, plus cheaper Japanese prints
@@ -1977,11 +2004,13 @@ $('#s-add').addEventListener('click', () => {
   const keys = new Map(); let dup = 0;
   for (const id of col.cardIds) { const c = S.cards[id]; if (!c || c.custom || !c.artist) continue; const k = `${normName(c.name)}|${normName(c.artist)}`; const s = keys.get(k); if (s && s !== c.set_id) dup++; else keys.set(k, c.set_id); }
   toast(`Added ${n} card${n === 1 ? '' : 's'} to "${col.name}"${assigned ? ` (${assigned} credited to ${UI.search.artist} by you)` : ''}`, 'success',
-    dup && n ? { label:'Check reprints', fn:() => { UI.view = S.settings.view = 'sets'; UI.reprintsOpen = true; save(); render(); $('[data-act=rp-scan]')?.click(); } } : undefined);
+    dup && n ? { label:'Check reprints', fn:() => { UI.view = S.settings.view = 'sets'; setOvTab('reprints'); UI.reprintsOpen = true; render(); $('[data-act=rp-scan]')?.click(); } } : undefined);
 });
 $('#dlg-add').addEventListener('close', () => UI.search.abort?.abort());
 
 document.addEventListener('change', e => {
+  if (e.target.matches?.('[data-shipin]')) { S.settings.cmShipIn = e.target.checked; save(); renderView(); return; }
+  if (e.target.matches?.('[data-calfloor]')) { const f = parseGbp(e.target.value); S.settings.cmFloor = f > 0 && f < 100 ? f : 0; UI.calOpen = true; save(); renderView(); if (UI.cmSend?.rows) renderCmSend(); return; }
   const ck = e.target.closest?.('[data-complete]')?.dataset.complete; if (!ck) return;
   UI.complete[ck] = e.target.value; UI.complete.open = true; renderView();
 });
@@ -1995,7 +2024,7 @@ document.addEventListener('change', e => {
 document.addEventListener('change', e => { const k = e.target.dataset?.rp; if (k == null || !UI.reprints?.pick) return;
   e.target.checked ? UI.reprints.pick.add(k) : UI.reprints.pick.delete(k); const b = $('[data-act=rp-apply]'); if (b) { b.disabled = !UI.reprints.pick.size; b.textContent = `Exclude ${UI.reprints.pick.size} reprint${UI.reprints.pick.size === 1 ? '' : 's'}`; } });
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('reprints')) UI.reprintsOpen = e.target.open; }, true);
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('complete')) (UI.complete ||= { set:'all', budget:'' }).open = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('cal')) UI.calOpen = e.target.open; else if (e.target.classList?.contains('shop-opts')) UI.shopOpts = e.target.open; }, true);
 document.addEventListener('change', e => {
   const k = e.target.closest?.('[data-deal]')?.dataset.deal; if (!k) return;
   const col = active(); if (!col) return;
@@ -2050,7 +2079,7 @@ async function startupChecks() {
   const col = active(), d = col && S.dealsSaved?.[col.id];   // 2. daily Deals re-check for the open collection, if you've scanned it before
   if (col && d && dealCfg(col).auto && Date.now() - d.at > 20 * 36e5) {
     const s = await scanDeals({ quiet:true });
-    if (s && (s.fresh || s.targets)) { notes.push(`${s.targets ? `<b>${s.targets} target${s.targets === 1 ? '' : 's'} hit</b> · ` : ''}<b>${s.fresh} new deal${s.fresh === 1 ? '' : 's'}</b> in “${esc(col.name)}”`); acts.push({ label:'View deals', fn:() => { UI.view = S.settings.view = 'sets'; save(); render(); } }); }
+    if (s && (s.fresh || s.targets)) { notes.push(`${s.targets ? `<b>${s.targets} target${s.targets === 1 ? '' : 's'} hit</b> · ` : ''}<b>${s.fresh} new deal${s.fresh === 1 ? '' : 's'}</b> in “${esc(col.name)}”`); acts.push({ label:'View deals', fn:() => { UI.view = S.settings.view = 'sets'; setOvTab('deals'); render(); } }); }
   }
   if (notes.length) showSince(`Since you last looked: ${notes.join(' · ')}`, acts.slice(0, 2));
 }
@@ -2081,38 +2110,92 @@ function completeRows(col) {
   else priced.sort((x, y) => x.gbp - y.gbp);
   return { o, need, priced, unpriced:rows.length - priced.length };
 }
+/* ---------- what a basket really costs on Cardmarket ----------
+   The price guide (trend / averages) describes the whole market. A real basket costs more: fewer sellers ship to the UK,
+   cheap cards sit at sellers' minimum prices, and every seller adds postage. Listings can't be read (Cardmarket's API is
+   closed), so the app learns from you instead: after the Shopping Wizard, record what it quoted, and every estimate and
+   budget is scaled to match. Model (deliberately simple): card cost = max(guide, minimum per card) × factor, plus
+   postage per card. Factor and postage are pooled over your last five checks made with the same price figure. */
+const parseGbp = v => { const n = parseFloat(String(v ?? '').replace(/[£,\s]/g, '')); return Number.isFinite(n) ? n : null; };
+const cmCal = () => (Array.isArray(S.settings.cmCal) ? S.settings.cmCal : []).filter(x => x && x.n > 0 && x.est > 0 && x.cards > 0);
+function buyModel() {
+  const floor = Math.max(0, +S.settings.cmFloor || 0), cal = cmCal().filter(x => (x.fig || 'trend') === figPref()).slice(-5);
+  if (!cal.length) return { factor:1, ship:0, floor, n:0, other:cmCal().length };
+  const est = cal.reduce((s, x) => s + (x.items?.length ? x.items.reduce((m, g) => m + Math.max(g, floor), 0) : Math.max(x.est, floor * x.n)), 0);
+  return { factor:Math.min(6, Math.max(0.5, cal.reduce((s, x) => s + x.cards, 0) / est)),
+    ship:Math.min(5, Math.max(0, cal.reduce((s, x) => s + (x.ship || 0), 0) / cal.reduce((s, x) => s + x.n, 0))), floor, n:cal.length };
+}
+const buyCost = (gbp, M = buyModel()) => Math.max(gbp, M.floor) * M.factor;   // card only, no postage
+const shipIn = () => S.settings.cmShipIn !== false;
+function calHtml(M = buyModel()) {
+  const last = S.settings.cmLastSent, cal = cmCal();
+  return `<details class="cal"${UI.calOpen ? ' open' : ''}><summary class="small"><span><b>Match Cardmarket's real prices</b> · ${M.n ? `calibrated from ${M.n} check${M.n === 1 ? '' : 's'}: cards ×${M.factor.toFixed(2)}, postage ≈ ${GBP.format(M.ship)} a card` : '<span class="warn-t">not calibrated yet</span>'}</span></summary>
+    <p class="small muted" style="margin:6px 0">The guide price is a market average, not what a basket costs you. After sending a list, run the Shopping Wizard (<b>Reduce Price</b> is usually cheapest overall) and type in what it quotes. Estimates and budgets then scale to match.</p>
+    <div class="grid2 cal-form">
+      <label class="small">Cards in the list<input class="inp sm" data-cal="n" inputmode="numeric" value="${last?.n ?? ''}"></label>
+      <label class="small">App estimate £<input class="inp sm" data-cal="est" inputmode="decimal" value="${last?.est != null ? last.est.toFixed(2) : ''}"></label>
+      <label class="small">Wizard: cards £<input class="inp sm" data-cal="cards" inputmode="decimal" placeholder="e.g. 15.60"></label>
+      <label class="small">Wizard: postage £<input class="inp sm" data-cal="ship" inputmode="decimal" placeholder="e.g. 12.00"></label>
+    </div>
+    <div class="row" style="margin-top:6px"><button type="button" class="btn sm primary" data-act="cal-save">Save check</button>
+      <label class="small">Minimum per card £ <input class="inp sm" data-calfloor inputmode="decimal" placeholder="none" value="${M.floor ? M.floor.toFixed(2) : ''}" style="width:70px"></label></div>
+    ${last ? `<p class="small muted" style="margin:4px 0 0">Prefilled from the list you last sent (${esc(new Date(last.at).toLocaleDateString('en-GB', { day:'numeric', month:'short' }))}).</p>` : ''}
+    ${cal.length ? `<ul class="cal-list small">${cal.map((x, k) => `<li><span>${esc(x.at.slice(0, 10))} · ${x.n} cards · app ${GBP.format(x.est)} → Cardmarket ${GBP.format(x.cards)} + ${GBP.format(x.ship || 0)} postage${(x.fig || 'trend') !== figPref() ? ` <span class="muted">(${esc(PRICE_FIG[x.fig] || x.fig)}, not used)</span>` : ''}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ''}</span><button type="button" class="btn sm ghost" data-act="cal-del" data-i="${S.settings.cmCal.indexOf(x)}" aria-label="Remove this check">${ic('x', 'sm')}</button></li>`).join('')}</ul>` : ''}
+  </details>`;
+}
+function saveCal(box) {
+  if (!box) return;
+  const n = Math.floor(parseGbp(box.querySelector('[data-cal=n]')?.value) || 0), est = parseGbp(box.querySelector('[data-cal=est]')?.value), cards = parseGbp(box.querySelector('[data-cal=cards]')?.value), ship = parseGbp(box.querySelector('[data-cal=ship]')?.value) ?? 0;
+  if (!(n > 0 && est > 0 && cards > 0) || ship < 0) { toast('Fill in the number of cards, the app estimate and the Wizard’s card total', 'warn'); return; }
+  const last = S.settings.cmLastSent, same = last && last.n === n && Math.abs(last.est - est) < 0.005;
+  S.settings.cmCal = [...cmCal(), { at:new Date().toISOString(), n, est, cards, ship, fig:figPref(), ...(same && last.items ? { items:last.items } : {}) }].slice(-8);
+  UI.calOpen = true; save(); renderView(); if (UI.cmSend?.rows) renderCmSend();
+  const M = buyModel(), b = parseGbp(UI.complete?.budget);
+  toast(`Saved. Estimates now use cards ×${M.factor.toFixed(2)} and ≈ ${GBP.format(M.ship)} postage a card${b > 0 ? ` — your ${GBP.format(b)} budget fits ${UI.completeFit?.size ?? 0} card${UI.completeFit?.size === 1 ? '' : 's'}` : ''}`, 'success');
+}
 function completeHtml(col) {
   UI.complete ||= { set:'all', budget:'' };
   const all = UI.layout.cards.filter(e => !col.owned[e.id]);
   if (!all.length) return '';
   const sets = new Map(); all.forEach(e => sets.set(e.set_id, e.set_name));
   if (UI.complete.set !== 'all' && !sets.has(UI.complete.set)) UI.complete.set = 'all';
-  const { o, priced, unpriced, need } = completeRows(col);
-  const total = priced.reduce((n, x) => n + x.gbp, 0), budget = parseFloat(String(UI.complete.budget).replace(/[£,\s]/g, ''));
-  const fit = new Set(); let spent = 0;
-  if (budget > 0) for (const x of priced) if (spent + x.gbp <= budget) { spent += x.gbp; fit.add(x); }   // fill in list order, skipping what doesn't fit
+  const { o, priced, unpriced, need } = completeRows(col), M = buyModel(), withShip = shipIn() && M.n > 0;
+  priced.forEach(x => { x.buy = buyCost(x.gbp, M); x.cost = x.buy + (withShip ? M.ship : 0); });
+  const guide = priced.reduce((n, x) => n + x.gbp, 0), buyAll = priced.reduce((n, x) => n + x.buy, 0), budget = parseGbp(UI.complete.budget);
+  const fit = new Set(); let spent = 0, cardsIn = 0;
+  if (budget > 0) for (const x of priced) if (spent + x.cost <= budget + 1e-9) { spent += x.cost; cardsIn += x.buy; fit.add(x); }   // list order, skipping what doesn't fit
   UI.completeList = priced; UI.completeFit = fit;
   const eligible = o.jp ? need.filter(e => jpEligible(S.cards[e.cardId], e.variant)) : [], known = eligible.filter(e => S.jpAlt?.[e.cardId]?.v === 3).length;
   const nJp = priced.filter(x => x.jp).length;
   const note = x => o.mode !== 'value' ? '' : x.wait ? `<span class="flag low">Wait — up ${x.wait}% this week</span>` : x.disc >= 1 ? `<span class="flag dip">${Math.round(x.disc)}% below 30-day avg</span>` : '';
-  return `<details class="panel complete"${UI.complete.open ? ' open' : ''}><summary><span><b>Cost to complete</b> · ≈ ${GBP.format(total)} for ${priced.length} card${priced.length === 1 ? '' : 's'}${unpriced ? ` <span class="muted">(+${unpriced} unpriced)</span>` : ''}${nJp ? ` <span class="muted">· ${nJp} as Japanese prints</span>` : ''}</span></summary>
-    <div class="row complete-cfg">
-      <label class="small">Order <select class="inp sm" data-copt="mode"><option value="cheap"${o.mode === 'cheap' ? ' selected' : ''}>Most cards for the money</option><option value="value"${o.mode === 'value' ? ' selected' : ''}>Best value now</option></select></label>
-      <label class="small">Set <select class="inp sm" data-complete="set"><option value="all">All sets (${all.length})</option>${[...sets].map(([id, n]) => `<option value="${esc(id)}"${UI.complete.set === id ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-      <label class="small">Budget £ <input class="inp sm" data-complete="budget" inputmode="decimal" placeholder="e.g. 50" value="${esc(UI.complete.budget)}" style="width:96px"></label>
-      <label class="chk small" style="margin:0"><input type="checkbox" data-copt="jp"${o.jp ? ' checked' : ''}><span>Any language: use the matching Japanese print when cheaper</span></label>
-      <button type="button" class="btn sm" data-act="copy-buylist"${priced.length ? '' : ' disabled'}>${ic('copy', 'sm')}Copy buy list</button>
-      <button type="button" class="btn sm primary" data-act="cm-send"${priced.length ? '' : ' disabled'} title="Builds a Cardmarket wants list; the Shopping Wizard then reduces sellers">${ic('share', 'sm')}Send to Cardmarket${budget > 0 && fit.size ? ` (${fit.size})` : ''}</button></div>
+  const head = M.n ? `≈ <b>${GBP.format(buyAll)}</b> on Cardmarket${withShip ? ` + ≈ ${GBP.format(M.ship * priced.length)} postage` : ''} for ${priced.length} card${priced.length === 1 ? '' : 's'} <span class="muted">(guide ${GBP.format(guide)})</span>`
+    : `≈ <b>${GBP.format(guide)}</b> at guide prices for ${priced.length} card${priced.length === 1 ? '' : 's'}`;
+  return `<section class="panel complete"><h2>Shopping list</h2>
+    <p class="small" style="margin:0 0 8px">${head}${unpriced ? ` <span class="muted">· +${unpriced} unpriced</span>` : ''}${nJp ? ` <span class="muted">· ${nJp} as Japanese prints</span>` : ''}</p>
+    <div class="shop-budget">
+      <label class="f" for="cb-budget" style="margin:0">Budget</label>
+      <div class="row" style="flex-wrap:nowrap;gap:8px"><span class="cur">£</span><input class="inp" id="cb-budget" data-complete="budget" inputmode="decimal" placeholder="e.g. 10" value="${esc(UI.complete.budget)}" style="max-width:120px">
+        ${M.n ? `<label class="chk small" style="margin:0"><input type="checkbox" data-shipin${withShip ? ' checked' : ''}><span>Include postage</span></label>` : ''}</div>
+      ${budget > 0 ? `<p class="shop-fit" role="status"><b>${fit.size} of ${priced.length}</b> card${fit.size === 1 ? '' : 's'} for ≈ ${GBP.format(spent)}${withShip ? ` <span class="muted">(${GBP.format(cardsIn)} cards + ${GBP.format(spent - cardsIn)} postage)</span>` : ''}${o.mode === 'value' ? ', best value first' : ', cheapest first'} — highlighted below.</p>` : ''}
+      ${M.n ? '' : `<p class="small warn-note" style="margin:6px 0 0">Not checked against Cardmarket yet. Real baskets usually cost more than the guide (UK sellers, minimum prices, postage), so a budget at guide prices overfills. Send a list, then record the Wizard's quote below.</p>`}
+      <div class="row" style="margin-top:8px"><button type="button" class="btn primary" data-act="cm-send"${priced.length ? '' : ' disabled'}>${ic('share', 'sm')}Send ${budget > 0 && fit.size ? fit.size : 'all'} to Cardmarket</button>
+        <button type="button" class="btn" data-act="copy-buylist"${priced.length ? '' : ' disabled'}>${ic('copy', 'sm')}Copy list</button></div>
+    </div>
+    ${calHtml(M)}
+    <details class="shop-opts small"${UI.shopOpts ? ' open' : ''}><summary><span><b>Options</b> · ${o.mode === 'value' ? 'best value first' : 'cheapest first'}${UI.complete.set !== 'all' ? ` · ${esc(sets.get(UI.complete.set))}` : ''}${o.jp ? ' · any language' : ''}</span></summary>
+      <div class="row complete-cfg">
+        <label class="small">Order <select class="inp sm" data-copt="mode"><option value="cheap"${o.mode === 'cheap' ? ' selected' : ''}>Most cards for the money</option><option value="value"${o.mode === 'value' ? ' selected' : ''}>Best value now</option></select></label>
+        <label class="small">Set <select class="inp sm" data-complete="set"><option value="all">All sets (${all.length})</option>${[...sets].map(([id, n]) => `<option value="${esc(id)}"${UI.complete.set === id ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+        <label class="chk small" style="margin:0"><input type="checkbox" data-copt="jp"${o.jp ? ' checked' : ''}><span>Any language: use the matching Japanese print when cheaper</span></label></div>
+      <p class="small muted" style="margin:4px 0 0">${o.mode === 'value' ? 'Biggest discount against each card’s own 30-day average first; cards that jumped this week go last. Below the Deals minimum price, cards are simply cheapest first.' : 'Cheapest first, at your chosen price figure.'}</p></details>
     ${o.jp && eligible.length ? (UI.completeBusy ? `<p class="small muted" role="status" id="complete-prog" style="margin:0">Looking up Japanese prints…</p>`
       : known < eligible.length ? `<p class="small" style="margin:0">Japanese prints checked for ${known} of ${eligible.length} cards. <button type="button" class="btn sm" data-act="complete-jp">Check the other ${eligible.length - known}</button></p>`
       : `<p class="small muted" style="margin:0">Japanese prints checked for all ${eligible.length} eligible cards (reverse holo and 1st edition slots use English prices). Compare the pictures before buying.</p>`) : ''}
-    ${budget > 0 ? `<p class="small" role="status" style="margin:0"><b>${GBP.format(budget)}</b> buys <b>${fit.size} of ${priced.length}</b> (${GBP.format(spent)})${o.mode === 'value' ? ', best value first' : ', cheapest first'}. Those are highlighted.</p>`
-      : `<p class="small muted" style="margin:0">${o.mode === 'value' ? 'Biggest discount against each card’s own 30-day average first; cards that jumped this week go last. Below the Deals minimum price, cards are simply cheapest first.' : 'Cheapest first, at your chosen price figure. Enter a budget to see how far it goes.'}</p>`}
     <ol class="buylist">${priced.slice(0, 200).map(x => { const c = x.c;
       return `<li class="${fit.has(x) ? 'fit' : ''}${x.jp ? ' jp' : ''}">${x.jp ? (safeUrl(c.img_s) ? `<img src="${esc(safeUrl(c.img_s))}" alt="Japanese print" loading="lazy">` : '<span class="ph"></span>') : ''}
         <button class="t" data-act="info" data-id="${esc(x.e.id)}"><b>${esc(dispName(x.e))}</b><span class="small muted">${esc(x.e.set_name)} · ${esc(x.e.number)}${x.jp ? ` · <b>Japanese print</b> ${esc(c.set_name)} ${esc(c.number)}${x.en?.gbp > 0 ? ` (English ${GBP.format(x.en.gbp)})` : ''}` : ''}</span>${note(x)}</button>
-        <span class="price">${priceHtml(x.pi)}</span><a class="small" href="${esc(cardmarketUrl(c, x.jp ? (S.cards[x.e.cardId] || x.e).name : undefined))}" target="_blank" rel="noopener noreferrer">${c.cmId ? 'Open' : 'Find'}<span class="sr"> ${esc(x.e.name)} on Cardmarket</span></a></li>`; }).join('')}</ol>
-    ${priced.length > 200 ? `<p class="small muted">Showing the first 200. Pick a set to narrow it down.</p>` : ''}</details>`;
+        <span class="price">${M.n ? `<span title="Guide ${esc(fmtPrice(x.pi))}">≈ ${GBP.format(x.buy)}</span><span class="small muted guide">guide ${priceHtml(x.pi)}</span>` : priceHtml(x.pi)}</span><a class="small" href="${esc(cardmarketUrl(c, x.jp ? (S.cards[x.e.cardId] || x.e).name : undefined))}" target="_blank" rel="noopener noreferrer">${c.cmId ? 'Open' : 'Find'}<span class="sr"> ${esc(x.e.name)} on Cardmarket</span></a></li>`; }).join('')}</ol>
+    ${priced.length > 200 ? `<p class="small muted">Showing the first 200. Pick a set under Options to narrow it down.</p>` : ''}</section>`;
 }
 async function completeLookupJp() {
   const col = active(); if (!col || UI.completeBusy) return;
@@ -2158,6 +2241,7 @@ async function openCmSend() {
   const list = src.filter(x => !S.cards[x.e.cardId]?.custom && !isPattern(x.e.variant)), pats = src.filter(x => isPattern(x.e.variant)).length;
   if (!list.length) { toast(pats ? 'Poké Ball / Master Ball patterns aren\'t sent — a pasted line can\'t pick a pattern, so find those on Cardmarket by hand' : 'No cards to send', 'warn'); return; }
   UI.cmSend = { list, fitOnly, rows:null, skipped:src.length - list.length - pats, pats };
+  S.settings.cmLastSent = { at:new Date().toISOString(), n:list.length, est:Math.round(list.reduce((n, x) => n + (x.gbp || 0), 0) * 100) / 100, items:list.map(x => x.gbp || 0).slice(0, 300), fig:figPref() }; save();   // prefills the calibration form
   $('#cmt-title').textContent = 'Send to Cardmarket'; $('#cmt-body').innerHTML = `<p class="small muted" role="status" id="cmt-status">Getting attack names for ${list.length} card${list.length === 1 ? '' : 's'}…</p>`;
   $('#cmt-go').classList.add('hidden'); $('#dlg-cmtest').showModal();
   const byCard = new Map(); let n = 0;
@@ -2189,7 +2273,7 @@ function renderCmSend() {
   T.parts = parts; parts.forEach(p => { for (let i = 0; i < p.lines.length; i += CM_BLOCK) blocks.push(p.lines.slice(i, i + CM_BLOCK)); });
   const total = rows.reduce((n, r2) => n + r2.items.reduce((m, x) => m + (x.gbp || 0), 0), 0), missing = rows.filter(r2 => r2.missing).length;
   $('#cmt-body').innerHTML = `
-    <p class="small" style="margin:0 0 8px">${T.fitOnly ? 'The cards within your budget' : 'Every card in the list'}: <b>${rows.reduce((n, r2) => n + r2.q, 0)} card${rows.length === 1 ? '' : 's'}</b>, ≈ ${GBP.format(total)} at your prices${T.skipped ? ` · ${T.skipped} custom card(s) left out` : ''}${T.pats ? ` · ${T.pats} Poké Ball / Master Ball pattern(s) left out — a pasted line can't ask for a pattern, so buy those by hand` : ''}.</p>
+    <p class="small" style="margin:0 0 8px">${T.fitOnly ? 'The cards within your budget' : 'Every card in the list'}: <b>${rows.reduce((n, r2) => n + r2.q, 0)} card${rows.length === 1 ? '' : 's'}</b>, ≈ ${GBP.format(total)} at guide prices${(M => M.n ? `, <b>≈ ${GBP.format(rows.reduce((n, r2) => n + r2.items.reduce((m, x) => m + buyCost(x.gbp || 0, M), 0), 0))} + ≈ ${GBP.format(M.ship * rows.reduce((n, r2) => n + r2.items.length, 0))} postage on Cardmarket</b> (from your ${M.n} check${M.n === 1 ? '' : 's'})` : '')(buyModel())}${T.skipped ? ` · ${T.skipped} custom card(s) left out` : ''}${T.pats ? ` · ${T.pats} Poké Ball / Master Ball pattern(s) left out — a pasted line can't ask for a pattern, so buy those by hand` : ''}.</p>
     <div class="cmt-routes">
       <section><h4>Exact versions <span class="muted small">(best for artwork lists)</span></h4>
         <ol class="cmt-steps small"><li>On Cardmarket, go to <b>Wants</b> and create a new list.</li>
@@ -2216,6 +2300,7 @@ function renderCmSend() {
       const shared = rows.find(r2 => r2.items.includes(x))?.cards > 1;
       return `<li>${safeUrl(c.img_s) ? `<img src="${esc(safeUrl(c.img_s))}" alt="" loading="lazy">` : '<span class="ph"></span>'}<span><b>${shared ? '<span title="Shares a pasted line with another card">⧉ </span>' : ''}${esc(dispName(x.e))}</b><span class="small muted">${x.jp ? `<b>Japanese print</b> ${esc(c.set_name)} ${esc(c.number)} — set the entry to that Japanese expansion` : `${esc(en.set_name)} · ${esc(en.number)}${x.e.variant && x.e.variant !== 'normal' ? ` · ${esc(VARIANTS[x.e.variant])}` : ''}`} · ${x.gbp != null ? GBP.format(x.gbp) : '—'}</span></span><a class="small" data-cmopen href="${esc(cardmarketUrl(c, en.name))}" target="_blank" rel="noopener noreferrer">${c.cmId ? 'Open' : 'Find'}<span class="sr"> ${esc(en.name)} on Cardmarket</span></a></li>`; }).join('')}</ul>
       ${rows.flatMap(r2 => r2.items).some(x => !x.c.cmId) ? '<p class="small muted" style="margin:6px 0 0">“Find” rows have no direct product link yet, so they open a Cardmarket search: pick the matching set and number.</p>' : ''}</details>
+    <section class="cmt-after"><h4>After the Wizard</h4><p class="small muted" style="margin:0 0 4px">Type in what it quoted so future estimates and budgets match Cardmarket.</p>${calHtml()}</section>
     <section class="cmt-retry"><h4>Some lines went red?</h4>
       <p class="small muted" style="margin:0 0 6px">Cardmarket only matches its own spelling of attack names. Paste the rejected lines here and the app makes alternatives to try: symbols removed (δ, ★), older spellings modernised (Solarbeam → Solar Beam), hyphens changed, and each attack on its own. Lines that match twice just show as “already added”.</p>
       <textarea id="cmt-rejected" class="inp mono" rows="4" placeholder="1x Cherubi Ram Solarbeam" aria-label="Lines Cardmarket rejected"></textarea>
@@ -2311,7 +2396,7 @@ function reprintsHtml(col) {
   const R = UI.reprints?.colId === col.id ? UI.reprints : null, ex = Object.entries(col.excluded || {}).filter(([d]) => S.cards[d]);
   const pic = c => safeUrl(c.img_s) ? `<img src="${esc(safeUrl(c.img_s))}" alt="" loading="lazy">` : '<span class="ph"></span>';
   const lbl = c => `${esc(c.set_name)} · ${esc(c.number)}`;
-  return `<details class="panel reprints"${UI.reprintsOpen ? ' open' : ''}><summary><span><b>Identical reprints</b>${ex.length ? ` · ${ex.length} excluded` : ''}</span></summary>
+  return `<section class="panel reprints"><h2>Identical reprints${ex.length ? ` <span class="muted small">· ${ex.length} excluded</span>` : ''}</h2>
     <p class="small muted" style="margin:0 0 8px">Finds the same card reprinted in another set — same name, artist, type, HP, attacks and rarity type — so you only need one. Cards that differ (e.g. a different type) are kept.</p>
     ${R?.busy ? `<p class="small muted" role="status" id="rp-prog">Comparing cards…</p>` : `<button type="button" class="btn sm" data-act="rp-scan">${ic('search', 'sm')}Check this collection</button>`}
     ${R && !R.busy ? (R.same.length ? `<h4>Identical — exclude the reprint</h4><ul class="rp-list">${R.same.map((g, i) => g.drop.map((d, k) => `<li><label class="chk" style="margin:0"><input type="checkbox" data-rp="${i}:${k}"${R.pick?.has(`${i}:${k}`) ? ' checked' : ''}><span class="rp-pair">${pic(g.keep)}<span><b>Keep</b> ${esc(g.keep.name)}<br><span class="small muted">${lbl(g.keep)}</span></span>${pic(d)}<span><b>Exclude</b> ${esc(d.name)}<br><span class="small muted">${lbl(d)}</span></span></span></label></li>`).join('')).join('')}</ul>
@@ -2320,7 +2405,7 @@ function reprintsHtml(col) {
       : '<p class="small" style="margin:8px 0 0">No identical reprints found.</p>')
       + (R.diff.length ? `<details class="small" style="margin-top:8px"><summary>${R.diff.length} same-name card${R.diff.length === 1 ? '' : 's'} kept as different</summary><ul class="rp-diff">${R.diff.map(x => `<li><b>${esc(x.a.name)}</b> ${lbl(x.a)} vs ${lbl(x.b)} — ${esc(x.why.join(', '))}</li>`).join('')}</ul></details>` : '') : ''}
     ${ex.length ? `<details class="small" style="margin-top:8px"><summary>${ex.length} excluded reprint${ex.length === 1 ? '' : 's'}</summary><ul class="rp-diff">${ex.map(([d, k]) => `<li><span><b>${esc(S.cards[d].name)}</b> ${lbl(S.cards[d])}${S.cards[k] ? ` — same as ${lbl(S.cards[k])}` : ''}</span><button type="button" class="btn sm ghost" data-act="rp-restore" data-id="${esc(d)}">Restore</button></li>`).join('')}</ul></details>` : ''}
-  </details>`;
+  </section>`;
 }
 
 /* ---------- custom cards → real TCGdex cards ---------- */
@@ -3291,10 +3376,15 @@ document.addEventListener('click', e => {
     case 'refresh-prices': refreshPrices(); break;
     case 'match-custom': matchCustom(); break;
     case 'deals-scan': scanDeals(); break;
+    case 'cal-save': saveCal(t.closest('.cal')); break;
+    case 'cal-del': { const k = +t.dataset.i, snap = snapshot(); if (Array.isArray(S.settings.cmCal) && S.settings.cmCal[k]) { S.settings.cmCal.splice(k, 1); UI.calOpen = true; save(); renderView(); undoable('Check removed', snap); } break; }
+    case 'ovtab': withTransition(() => { setOvTab(t.dataset.tab); renderView(); }); window.scrollTo({ top:0 }); break;
     case 'copy-buylist': {
       const L2 = UI.completeList || [], b = parseFloat(String(UI.complete?.budget || '').replace(/[£,\s]/g, ''));
       const pick = b > 0 ? L2.filter(x => UI.completeFit?.has(x)) : L2;
-      const text = pick.map(x => `1 ${dispName(x.e)} — ${x.e.set_name} ${x.e.number}${x.jp ? ` — Japanese print: ${x.c.set_name} ${x.c.number}` : ''} — ${GBP.format(x.gbp)}`).join('\n') + `\n\nTotal ≈ ${GBP.format(pick.reduce((n, x) => n + x.gbp, 0))} (${pick.length} cards)`;
+      const M = buyModel(), money = x => M.n ? `≈ ${GBP.format(x.buy ?? buyCost(x.gbp, M))} (guide ${GBP.format(x.gbp)})` : GBP.format(x.gbp);
+      const text = pick.map(x => `1 ${dispName(x.e)} — ${x.e.set_name} ${x.e.number}${x.jp ? ` — Japanese print: ${x.c.set_name} ${x.c.number}` : ''} — ${money(x)}`).join('\n')
+        + `\n\nTotal ≈ ${GBP.format(pick.reduce((n, x) => n + (M.n ? x.buy ?? buyCost(x.gbp, M) : x.gbp), 0))}${M.n ? ` on Cardmarket + ≈ ${GBP.format(M.ship * pick.length)} postage` : ' at guide prices'} (${pick.length} cards)`;
       navigator.clipboard.writeText(text).then(() => toast(`Copied ${pick.length} card${pick.length === 1 ? '' : 's'}`, 'success'), () => prompt('Copy this list:', text)); break; }
     case 'watch-check': { const col = active(); t.disabled = true;
       checkWatch(col, true).then(r2 => { if (!r2) return; renderView();
@@ -3427,6 +3517,8 @@ async function boot() {
     col.history ||= []; syncOwned(col); }
   try { pruneCaches(); } catch { /* never block start-up */ }
   // v3.9.5: hand swaps made in v3.9.4 pre-date automatic detection; where TCGplayer can cross-check, go back to automatic
+  if (S.settings.cmCal === undefined) {   // v3.11 one-off: seed calibration with the Shopping Wizard result reported on 1 Dec 2026 (deletable in Shopping list)
+    S.settings.cmCal = Object.keys(S.cards).length ? [{ at:'2026-12-01T12:00:00.000Z', n:17, est:9.96, cards:15.60, ship:12.00, fig:figPref(), note:'your 1 Dec report (Reduce Price)' }] : []; save(); }
   if (!S.settings.patMig) { let n = 0; for (const c of Object.values(S.cards)) if (c?.patSwap === true && c.patPx?.pokeball?.tcp && c.patPx?.masterball?.tcp) { delete c.patSwap; n++; }
     S.settings.patMig = 1; if (n) setTimeout(() => toast(`${n} Poké Ball / Master Ball swap${n === 1 ? '' : 's'} you set now ${n === 1 ? 'uses' : 'use'} automatic detection`, 'info'), 600); }
   initVendorState(); delete S.trade;   // v2.6: the old trade lists move into the vendor area

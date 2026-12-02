@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.10.0
+# PokéBinder Studio v3.11.0
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,16 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.11.0: simpler Overview, Cardmarket-matched budgets, vendor search against what you hold
+
+- **Overview sections.** Overview now has tabs: Summary (tiles for Deals and the Shopping list, value chart, sets), Deals, Shopping and Reprints. The tab you used last is remembered. The Shopping list leads with the budget box and the Send to Cardmarket button; order, set and language options are folded under Options.
+- **Why budgets didn't match Cardmarket.** The app priced lists at Cardmarket's *price guide* (trend), which is a market-wide average. A real basket costs more: fewer sellers ship to the UK, cheap cards sit at sellers' minimum prices, and every seller adds postage. The app can't see individual listings (Cardmarket's API is closed), so it can't reproduce the Shopping Wizard.
+- **Fix: calibrate from the Wizard.** After sending a list, type in what the Wizard quoted (cards and postage) under *Match Cardmarket's real prices* (in the Shopping list, and at the bottom of the Send dialog; the card count and app estimate are prefilled). The app learns a card multiplier and postage per card, pooled over your last five checks made with the same price figure, and applies them to the Shopping list, the budget fit, the Summary tile, the copied list and the To complete tile. Budgets include postage by default (untick *Include postage* to see cards only). Optional *Minimum per card* raises very cheap cards to a floor before the multiplier.
+- **Seeded check.** Your 1 Dec 2026 report (17 cards, £9.96 here → £15.60 + £12.00 postage on Reduce Price) is loaded once for existing installs as the first check. Delete it in the list if you'd rather start clean. The Reduce Shipments figure you also quoted (£33 + £16) was higher overall, so it isn't used.
+- **Deliberate trade-off.** The model is one multiplier plus a flat postage per card. Real postage depends on how many sellers the Wizard picks, and markups are bigger on very cheap cards than dear ones. It gets more accurate as you add checks; it will never be exact.
+- **Vendor search against your holdings.** Buy, Trade-in, Check and Add stock searches show tags (Needed · collection, Owned · spares, In stock ×n) and list those cards first. Cards already in your collections or stock appear instantly and work offline. The Buy offer % and rounding are folded under *Offer* so the search comes first.
+- **Sell spares directly.** On Sell and Trade, the search box also lists matching spare copies in your collections. Tapping Sell moves one spare into stock and adds it to the sale (with Undo).
 
 ## v3.10.0: other-language codes and stock export
 

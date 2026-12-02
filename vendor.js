@@ -93,6 +93,49 @@ async function vendorSearch(term) {
   return [...pt, ...td.filter(c => !seen.has(c.id))].sort(SORTS.release).reverse();   // newest first: what's on the table is usually recent
 }
 
+/* ---------- what you already hold: collections (needed / owned / spares) and stock ----------
+   Shown on every vendor search, so at a table you can see straight away whether a customer's card fills a gap. */
+function holdingsOf(id) {
+  const c = S.cards[id], h = { need:[], own:[], spare:0, stock:0 };
+  if (c) for (const cid of S.order) { const col = S.collections[cid]; if (!col?.cardIds?.includes(id)) continue;
+    const vs = col.variantSlots ? variantsOf(c, col) : null, miss = vs ? vs.filter(x => !col.owned[`${id}|${x}`]) : col.owned[id] ? [] : [null];
+    if (miss.length) h.need.push({ name:col.name, vs:vs && miss.length < vs.length ? miss : null }); else h.own.push(col.name);
+    h.spare += spareCount(col, c); }
+  h.stock = Object.values(S.stock || {}).filter(l => l.cardId === id).reduce((n, l) => n + l.q, 0);
+  return h;
+}
+const holdRank = id => { const h = holdingsOf(id); return h.need.length ? 0 : h.stock ? 1 : h.own.length ? 2 : 3; };
+function holdTags(id) {
+  const h = holdingsOf(id), t = h.need.map(n => `<span class="htag need">Needed · ${esc(n.name)}${n.vs ? ` (${n.vs.map(x => VARIANTS[x]).join(', ')})` : ''}</span>`);
+  if (h.own.length) t.push(`<span class="htag own">Owned${h.own.length > 1 ? ` in ${h.own.length} collections` : ` · ${esc(h.own[0])}`}${h.spare ? ` · ${h.spare} spare` : ''}</span>`);
+  if (h.stock) t.push(`<span class="htag stock">In stock ×${h.stock}</span>`);
+  return t.length ? `<span class="htags">${t.join('')}</span>` : '';
+}
+/* Cards already in your collections or stock that match a search: instant, and works offline. */
+function localVendorMatches(term) {
+  const ids = new Set(Object.values(S.stock || {}).map(l => l.cardId)); S.order.forEach(cid => (S.collections[cid]?.cardIds || []).forEach(id => ids.add(id)));
+  let codeIds = new Set(); try { codeIds = new Set(parseCodes(term).items.flatMap(i => i.ids)); } catch { /* not a code */ }
+  const f = term.toLowerCase().split(/\s+/).filter(Boolean);
+  return [...ids].map(id => S.cards[id]).filter(c => c && (codeIds.has(c.id) || f.every(t => `${c.name} ${c.set_name} ${c.set_id} ${c.number}`.toLowerCase().includes(t))));
+}
+const byHolding = list => list.map((c, i) => ({ c, i, r:holdRank(c.id) })).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.c);
+/* Spare copies in your collections that match the Sell / Trade search box, so they can be sold without a separate move. */
+function spareMatches(ctx) {
+  const f = (UI.vfilter?.[ctx] || '').toLowerCase().split(/\s+/).filter(Boolean); if (!f.length) return [];
+  const out = [];
+  for (const cid of S.order) { const col = S.collections[cid]; if (!col) continue;
+    for (const id of col.cardIds) { const c = S.cards[id]; if (!c || c.custom || !f.every(t => `${c.name} ${c.set_name} ${c.set_id} ${c.number}`.toLowerCase().includes(t))) continue;
+      for (const sp of sparesOf(col, c)) { const rec = col.copies[id][sp.v] || {}; out.push({ col, id, sv:sp.v, v:sp.v === 'any' ? primaryVariant(c, col) : sp.v, n:sp.n, c:rec.c || '', l:rec.l || 'en' }); } } }
+  return out.slice(0, 40);
+}
+function spareRowsHtml(ctx) {
+  const sp = spareMatches(ctx); if (!sp.length) return '';
+  return `<p class="picker-h">Spares in your collections</p>${sp.map(p => { const m = mktFor(p.id, p.v, p.l), ask = rulePrice({ id:p.id, v:p.v, lang:p.l });
+    return `<div class="titem" style="grid-template-columns:40px 1fr auto auto">${thumb(p.id)}<span class="t"><b>${lotLabel({ cardId:p.id, v:p.v, lang:p.l, c:p.c })}</b><span>${cardSub(p.id)} · ${p.n} spare in “${esc(p.col.name)}”</span></span>
+      <span style="display:grid;justify-items:end"><b class="price">${ask != null ? GBP.format(ask) : '—'}</b><span class="small muted">mkt ${m != null ? GBP.format(m) : '—'}</span></span>
+      <button class="btn sm" data-vact="spare-to" data-ctx="${ctx}" data-col="${esc(p.col.id)}" data-card="${esc(p.id)}" data-sv="${esc(p.sv)}">${ic('plus', 'sm')}${ctx === 'sell' ? 'Sell' : 'Add'}</button></div>`; }).join('')}`;
+}
+
 /* ---------- price check: one screen for "what's this worth / what would you pay" ---------- */
 function checkHtml() {
   const V = S.vendor, res = UI.vfind.check || [], dl = V.defLang && LANGS[V.defLang] ? V.defLang : 'en';
@@ -101,7 +144,7 @@ function checkHtml() {
     const img = safeUrl(cc.img_l || cc.img_s);
     return `<article class="pc-card">
       ${img ? `<img src="${esc(img)}" alt="${esc(cc.name)}" loading="lazy">` : '<span class="ph"></span>'}
-      <div class="pc-body"><h3>${esc(cc.name)}</h3><p class="small muted">${esc(cc.set_name)} · ${esc(cc.number)}${cc.rarity ? ' · ' + esc(cc.rarity) : ''}${dl !== 'en' && !cardLang(id) ? ` · priced for ${esc(LANGS[dl])}` : ''}</p>
+      <div class="pc-body"><h3>${esc(cc.name)}</h3><p class="small muted">${esc(cc.set_name)} · ${esc(cc.number)}${cc.rarity ? ' · ' + esc(cc.rarity) : ''}${dl !== 'en' && !cardLang(id) ? ` · priced for ${esc(LANGS[dl])}` : ''}</p>${holdTags(id)}
         ${vs.length > 1 ? `<div class="pc-vs" role="group" aria-label="Printing">${vs.map(x => `<button type="button" class="chipbtn" data-vact="pcv" data-card="${esc(id)}" data-v="${x}" aria-pressed="${x === v}">${esc(VARIANTS[x])}</button>`).join('')}</div>` : ''}
         <dl class="pc-nums"><div><dt>Market</dt><dd class="pwrap">${mktBadge(id, v)}${m != null ? GBP.format(m) : '—'}</dd></div><div><dt>You sell at</dt><dd>${sell != null ? GBP.format(sell) : '—'}</dd></div><div><dt>You'd pay</dt><dd>${offer != null ? GBP.format(offer) : '—'}</dd></div><div><dt>In stock</dt><dd>${have || '0'}</dd></div></dl>
         ${isPattern(v) && S.cards[id] ? patternValueHtml(id, v, true) : ''}
@@ -248,10 +291,10 @@ function vendorHtml() {
 function finderHtml(ctx, placeholder) {
   const res = ctx === 'check' ? [] : UI.vfind[ctx] || [];
   return `<form class="row v-find" data-find="${ctx}" style="flex-wrap:nowrap"><div class="search" style="flex:1"><svg class="i"><use href="#i-search"/></svg><input class="inp" name="q" placeholder="${esc(placeholder)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="${esc(placeholder)}"></div><button class="btn">Find</button></form>
-    ${res.length ? `<div class="picker">${res.map(c => `<button class="titem" style="text-align:left" data-vact="pick" data-ctx="${ctx}" data-card="${esc(c.id)}">${thumb(c.id)}<span class="t"><b>${esc(c.name)}</b><span>${esc(c.set_name)} · ${esc(c.number)}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span></span><span class="price small">${priceHtml(priceOf(c))}</span>${ic('plus')}</button>`).join('')}</div>` : ''}`;
+    ${res.length ? `<div class="picker">${res.map(c => `<button class="titem" style="text-align:left" data-vact="pick" data-ctx="${ctx}" data-card="${esc(c.id)}">${thumb(c.id)}<span class="t"><b>${esc(c.name)}</b><span>${esc(c.set_name)} · ${esc(c.number)}${c.rarity ? ' · ' + esc(c.rarity) : ''}</span>${holdTags(c.id)}</span><span class="price small">${priceHtml(priceOf(c))}</span>${ic('plus')}</button>`).join('')}</div>` : ''}`;
 }
 function stockFilterHtml(ctx) {
-  return `<div class="search"><svg class="i"><use href="#i-search"/></svg><input class="inp" data-vfilter="${ctx}" value="${esc(UI.vfilter?.[ctx] || '')}" placeholder="Search your stock — name, set or number" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Search your stock"></div>`;
+  return `<div class="search"><svg class="i"><use href="#i-search"/></svg><input class="inp" data-vfilter="${ctx}" value="${esc(UI.vfilter?.[ctx] || '')}" placeholder="${ctx === 'stock' ? 'Search your stock — name, set or number' : 'Search stock and collection spares'}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Search your stock"></div>`;
 }
 function filteredLots(ctx) {
   const f = (UI.vfilter?.[ctx] || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -260,7 +303,7 @@ function filteredLots(ctx) {
   return lots.sort(sort === 'value' ? (a, b) => (lotAsk(b) || 0) - (lotAsk(a) || 0) : sort === 'new' ? (a, b) => (b.added || '').localeCompare(a.added || '') : (a, b) => (S.cards[a.cardId]?.name || '').localeCompare(S.cards[b.cardId]?.name || '') || SORTS.release(S.cards[a.cardId], S.cards[b.cardId]));
 }
 function lotRows(ctx, lots) {
-  if (!lots.length) return `<p class="small muted" style="margin:8px 0">${Object.keys(S.stock).length ? 'Nothing in stock matches that search.' : 'No stock yet. Add cards, buy from a customer, or move spares in from a collection.'}</p>`;
+  if (!lots.length) return `<p class="small muted" style="margin:8px 0">${Object.keys(S.stock).length ? (ctx === 'stock' ? 'Nothing in stock matches that search.' : 'Not in stock.') : 'No stock yet. Add cards, buy from a customer, or move spares in from a collection.'}</p>`;
   return lots.slice(0, 300).map(l => { const ask = lotAsk(l), m = lotMarket(l);
     return `<div class="titem" style="grid-template-columns:40px 1fr auto auto">${thumb(l.cardId)}
       <button class="t" style="background:none;border:0;padding:0;text-align:left" data-vact="${ctx === 'stock' ? 'lot' : ctx === 'sell' ? 'basket-add' : 'give-add'}" data-lot="${l.id}"><b>${lotLabel(l)}</b><span>${cardSub(l.cardId)} · ×${l.q}${l.cost != null ? ` · cost ${GBP.format(l.cost)}` : ''}</span></button>
@@ -313,7 +356,7 @@ function methodPicker(key) {
 function sellHtml() {
   const V = S.vendor, B = V.basket, t = basketTotals();
   return `<div class="trade${B.length ? ' sale-first' : ''}">
-    <section class="panel"><h2>Find in stock</h2><p class="muted">Tap a card to add it to the sale.</p>${stockFilterHtml('sell')}<div class="tlist" id="v-list-sell">${lotRows('sell', filteredLots('sell').filter(l => (B.find(b => b.lotId === l.id)?.q || 0) < l.q))}</div></section>
+    <section class="panel"><h2>Find in stock</h2><p class="muted">Tap a card to add it to the sale.</p>${stockFilterHtml('sell')}<div class="tlist" id="v-list-sell">${lotRows('sell', filteredLots('sell').filter(l => (B.find(b => b.lotId === l.id)?.q || 0) < l.q))}${spareRowsHtml('sell')}</div></section>
     <section class="panel"><h2>Sale</h2>
       ${B.length ? `<div class="tlist">${B.map((b, i) => { const l = S.stock[b.lotId]; if (!l) return '';
         return `<div class="titem line">${thumb(l.cardId)}<div class="t"><b>${lotLabel(l)}</b><span>${cardSub(l.cardId)} · ${l.q} in stock</span></div>
@@ -331,13 +374,14 @@ function buyHtml() {
   const V = S.vendor, L = V.buy;
   const total = round2(L.reduce((n, b) => n + (b.unit ?? buyOffer(b.cardId, b.v, langOf(b)) ?? 0) * b.q, 0)), mkt = L.reduce((n, b) => n + (mktFor(b.cardId, b.v, langOf(b)) || 0) * b.q, 0);
   return `<div class="trade">
-    <section class="panel"><h2>Buy from a customer</h2><p class="muted">Search what they're selling. Offers start at your % of market (rounded down).</p>
-      <div class="grid2" style="margin-bottom:10px"><div><label class="f" for="v-bpct">Offer % of market</label><input id="v-bpct" class="inp mono" data-vin="buyPct" inputmode="decimal" value="${esc(V.buyPct)}"></div>
-        <div><label class="f" for="v-bround">Round offers down to</label><select id="v-bround" class="inp" data-vin="buyRound">${[['0', 'No rounding'], ['0.05', '5p'], ['0.1', '10p'], ['0.5', '50p'], ['1', '£1']].map(([v, n]) => `<option value="${v}"${+V.buyRound === +v ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div>
-      ${finderHtml('buy', 'Card name or code, e.g. PBL 42')}</section>
+    <section class="panel"><h2>Buy from a customer</h2><p class="muted">Search what they're selling. Cards you need or already hold are marked and listed first.</p>
+      ${finderHtml('buy', 'Card name or code, e.g. PBL 42')}
+      <details class="shop-opts small" style="margin:10px 0 0"${UI.buyOpts ? ' open' : ''} data-buyopts><summary><span><b>Offer</b> · ${esc(V.buyPct)}% of market, rounded down to ${({ 0:'the penny', 0.05:'5p', 0.1:'10p', 0.5:'50p', 1:'£1' })[+V.buyRound] || '10p'}</span></summary>
+      <div class="grid2"><div><label class="f" for="v-bpct">Offer % of market</label><input id="v-bpct" class="inp mono" data-vin="buyPct" inputmode="decimal" value="${esc(V.buyPct)}"></div>
+        <div><label class="f" for="v-bround">Round offers down to</label><select id="v-bround" class="inp" data-vin="buyRound">${[['0', 'No rounding'], ['0.05', '5p'], ['0.1', '10p'], ['0.5', '50p'], ['1', '£1']].map(([v, n]) => `<option value="${v}"${+V.buyRound === +v ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div></details></section>
     <section class="panel"><h2>Offer</h2>
       ${L.length ? `<div class="tlist">${L.map((b, i) => { const c = S.cards[b.cardId] || {}, off = buyOffer(b.cardId, b.v, langOf(b)), m = mktFor(b.cardId, b.v, langOf(b));
-        return `<div class="titem line">${thumb(b.cardId)}<div class="t"><b>${esc(c.name)}</b><span class="pwrap">${cardSub(b.cardId)} · ${mktBadge(b.cardId, b.v)}mkt ${m != null ? GBP.format(m) : '—'} ${priceAge(b.cardId)}</span>
+        return `<div class="titem line">${thumb(b.cardId)}<div class="t"><b>${esc(c.name)}</b><span class="pwrap">${cardSub(b.cardId)} · ${mktBadge(b.cardId, b.v)}mkt ${m != null ? GBP.format(m) : '—'} ${priceAge(b.cardId)}</span>${holdTags(b.cardId)}
             <div class="row" style="margin-top:6px;gap:6px;flex-wrap:nowrap">
               <select class="inp" data-vin="buyv" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px" aria-label="Printing">${vendorVariants(c).map(v => `<option value="${v}"${v === b.v ? ' selected' : ''}>${VARIANTS[v]}</option>`).join('')}</select>
               <select class="inp" data-vin="buyc" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px;width:auto" aria-label="Condition">${CONDITIONS.map(k => `<option${k === b.c ? ' selected' : ''}>${k}</option>`).join('')}</select>
@@ -364,7 +408,7 @@ function vtradeHtml() {
   return `<section class="panel"><h2>Trade</h2><p class="muted">Swap cards from your stock for a customer's cards, compared at current ${(S.settings.priceSource || CONFIG.priceSource) === 'tcgplayer' ? 'TCGplayer' : 'Cardmarket'} prices in GBP. Applying it updates your stock and logs the trade.</p>
     <div class="trade">
       <div><b>You give (from stock)</b><div class="tlist">${V.give.map((g, i) => line('give', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Search your stock below.</p>'}</div>
-        <div class="ttotal"><span>Total</span><span class="price">${GBP.format(gv)}</span></div><div style="margin-top:8px">${stockFilterHtml('give')}</div><div class="tlist" id="v-list-give" style="max-height:260px;overflow:auto">${UI.vfilter?.give ? lotRows('give', filteredLots('give')) : ''}</div></div>
+        <div class="ttotal"><span>Total</span><span class="price">${GBP.format(gv)}</span></div><div style="margin-top:8px">${stockFilterHtml('give')}</div><div class="tlist" id="v-list-give" style="max-height:260px;overflow:auto">${UI.vfilter?.give ? lotRows('give', filteredLots('give')) + spareRowsHtml('give') : ''}</div></div>
       <div><b>You get</b><div class="tlist">${V.get.map((g, i) => line('get', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Search for the customer’s cards below.</p>'}</div>
         <div class="ttotal"><span>Total</span><span class="price">${GBP.format(rv)}</span></div><div style="margin-top:8px">${finderHtml('get', 'Card name or code, e.g. PBL 42')}</div></div>
     </div>
@@ -431,6 +475,17 @@ async function vendorAction(t, e) {
     case 'trade': completeTrade(); break;
     case 'void': voidTxn(t.dataset.id, snapshot()); break;   // straight away, with Undo
     case 'move-spares': moveSpares(); break;
+    case 'spare-to': {   // one spare copy: collection → stock → this sale / trade
+      const col = S.collections[t.dataset.col], id = t.dataset.card, sv = t.dataset.sv, c = S.cards[id], rec = col?.copies?.[id]?.[sv];
+      if (!col || !c || !rec || !sparesOf(col, c).some(s => s.v === sv)) { toast('That spare is no longer there', 'warn'); renderVendor(); return; }
+      const snap = snapshot(); rec.q -= 1;
+      const l = addToStock(id, sv === 'any' ? primaryVariant(c, col) : sv, rec.c, 1, rec.p ?? null, 'spares', rec.l || 'en');
+      syncOwned(col); col.updated = Date.now();
+      if (t.dataset.ctx === 'give') { const g = V.give.find(x => x.lotId === l.id); if (g) g.q = Math.min(l.q, g.q + 1); else V.give.push({ lotId:l.id, q:1 }); }
+      else { const b = V.basket.find(x => x.lotId === l.id); if (b) b.q = Math.min(l.q, b.q + 1); else V.basket.push({ lotId:l.id, q:1, unit:lotAsk(l) }); V.total = null; }
+      vSave(); undoable(`Moved 1 spare from “${col.name}” into stock and added it to the ${t.dataset.ctx === 'give' ? 'trade' : 'sale'}`, snap);
+      if (await freshen([id])) { const bb = V.basket.find(x => x.lotId === l.id); if (bb && l.price == null) bb.unit = lotAsk(l); renderVendor(); }
+      break; }
     case 'stock-refresh': refreshStockPrices(); break;
     case 'pcv': UI.pcV[t.dataset.card] = t.dataset.v; renderVendor(); break;
     case 'pc-clear': UI.vfind.check = []; renderVendor(); document.querySelector('form[data-find="check"] input')?.focus(); break;
@@ -627,7 +682,7 @@ document.addEventListener('change', e => {
   else return;
   vSave();
 });
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('attn')) S.vendor.attnOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('attn')) S.vendor.attnOpen = e.target.open; else if (e.target.matches?.('[data-buyopts]')) UI.buyOpts = e.target.open; }, true);
 let vfT;
 document.addEventListener('input', e => {
   const ctx = e.target.dataset?.vfilter; if (!ctx) return;
@@ -636,7 +691,7 @@ document.addEventListener('input', e => {
     const box = $('#v-list-' + ctx); if (!box) return;
     let lots = filteredLots(ctx);
     if (ctx === 'sell') lots = lots.filter(l => (S.vendor.basket.find(b => b.lotId === l.id)?.q || 0) < l.q);
-    box.innerHTML = ctx === 'give' && !UI.vfilter.give ? '' : lotRows(ctx, lots);
+    box.innerHTML = ctx === 'give' && !UI.vfilter.give ? '' : lotRows(ctx, lots) + (ctx === 'sell' || ctx === 'give' ? spareRowsHtml(ctx) : '');
   }, 120);
 });
 document.addEventListener('submit', async e => {
@@ -645,16 +700,20 @@ document.addEventListener('submit', async e => {
   const term = e.target.q.value.trim(); if (!term) return;
   const btn = e.target.querySelector('button'); btn.disabled = true;
   try {
-    UI.vfind[ctx] = (await vendorSearch(term)).slice(0, ctx === 'check' ? 12 : 40);
+    const local = localVendorMatches(term);
+    if (local.length && ctx !== 'check') { UI.vfind[ctx] = byHolding(local).slice(0, 40); renderVendor(); document.querySelector(`form[data-find="${ctx}"] input`).value = term; }   // yours first, straight away
+    const got = await vendorSearch(term), seen = new Set(local.map(c => c.id));
+    UI.vfind[ctx] = byHolding([...local, ...got.filter(c => !seen.has(c.id))]).slice(0, ctx === 'check' ? 12 : 40);
     if (!UI.vfind[ctx].length) toast('No cards found', 'warn');
   } catch {
-    const t = term.toLowerCase(); UI.vfind[ctx] = Object.values(S.cards).filter(c => c.name.toLowerCase().includes(t)).slice(0, 40);
+    const t = term.toLowerCase(), local = localVendorMatches(term), seen = new Set(local.map(c => c.id));
+    UI.vfind[ctx] = byHolding([...local, ...Object.values(S.cards).filter(c => !seen.has(c.id) && c.name.toLowerCase().includes(t))]).slice(0, 40);
     toast(`Offline — showing ${UI.vfind[ctx].length} card(s) saved on this device`, 'warn');
   } finally { btn.disabled = false; }
   if (ctx === 'check') { UI.vfind.check.forEach(mergeCard); UI.vfind.check = UI.vfind.check.map(c => S.cards[c.id] || c);
     renderVendor(); freshen(UI.vfind.check.map(c => c.id)).then(ok => { if (ok && S.vendor.vtab === 'check') renderVendor(); }); }
   renderVendor();
-  document.querySelector(`form[data-find="${ctx}"] input`)?.focus();
+  const box = document.querySelector(`form[data-find="${ctx}"] input`); if (box) { box.value = term; box.focus(); }
 });
 window.addEventListener('online', () => { if (UI.view === 'vendor') renderVendor(); });
 window.addEventListener('offline', () => { if (UI.view === 'vendor') renderVendor(); });
