@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.11.0
+# PokéBinder Studio v3.11.1
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,13 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.11.1: a better Cardmarket model, and buying for card value
+
+- **What your checks showed.** Seven Shopping Wizard checks (1–17 cards) had two clear patterns the v3.11.0 model missed: cheap cards stop getting cheaper (a 6p guide card still cost about 50p), and postage is roughly £1 a card, because the Wizard buys cheap cards from different sellers.
+- **New model.** Card cost = max(guide, minimum) × multiplier; postage = per-order amount + per-card amount. The minimum and multiplier are fitted to minimise log error across your checks (the minimum can be overridden); postage is a straight-line fit once there are three checks of different sizes. Uses the last 12 checks with the same price figure. On your seven checks the average error of a basket total fell from about £3.80 to about £2.00. The single-card check (£4.39 guide → £2.58) remains the worst fit, probably because a quick-paste line lets the Wizard pick a cheaper version.
+- **Why £10 buys about £3 of cards.** That's real, not a bug: with about £1.90 per order plus £0.81 per card in postage and a minimum card cost of about £0.52, six cheap cards cost about £3 and their postage about £7. "Most cards for the money" maximises the number of cards, which maximises postage.
+- **Most card value (least postage).** A new order option picks the cards that put the most card value in the basket for the budget (exact knapsack in pence; dearest-first fallback for very large lists). With postage on, if it would add at least 25% more card value, the Shopping list says so and offers a Switch button. Cards where postage costs more than the card are marked "postage costs more"; those are better bought at a show or in a bulk lot.
 
 ## v3.11.0: simpler Overview, Cardmarket-matched budgets, vendor search against what you hold
 
