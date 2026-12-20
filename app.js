@@ -3,7 +3,7 @@
    CONFIG — change here, nothing else is environment-specific
    ========================================================================== */
 const CONFIG = {
-  version: '3.11.1',
+  version: '3.11.3',
   apiBase: 'https://api.pokemontcg.io/v2',
   pageSize: 250,           // API max
   maxRetries: 2,           // for 429 / 5xx, exponential back-off (then TCGdex takes over for searches)
@@ -68,6 +68,8 @@ const VSHORT = { normal:'', holo:'Holo', reverse:'Rev', first:'1st', pokeball:'P
    so they are never given a borrowed price: you set a value (typed in £, or $ straight from PriceCharting). */
 /* What's new: shown once after an update (newest first). Keep each list to three plain bullets. */
 const WHATS_NEW = [
+  { v:'3.11.3', items:['TCGplayer prices are now live from TCGdex (per printing, updated daily) instead of the Pokémon TCG API’s old figures. Card details show them next to Cardmarket in pounds, so you can see the gap between the two markets. Refresh prices to update.'] },
+  { v:'3.11.2', items:['TCGplayer links open the exact card when TCGdex knows its product, so Venonat 10/196 no longer lands on the wrong Venonat. Otherwise they search name + number/set total. Refresh prices once to fill in the product links.'] },
   { v:'3.11.1', items:['Cardmarket estimates now model a minimum card price and postage per order plus per card, fitted from your checks. On your seven checks this roughly halves the error.',
     'New Shopping order, “Most card value (least postage)”: picks the cards that put the most card value in the basket for your budget. When postage eats most of a basket, the Shopping list offers to switch.'] },
   { v:'3.11.0', items:['Overview is split into Summary, Deals, Shopping and Reprints, so the budget planner is one tap away instead of below Deals.',
@@ -183,7 +185,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- card normalisation ---------- */
 function normApi(c) {
-  return { id:c.id, name:c.name || '?', number:String(c.number ?? ''), set_id:c.set?.id || 'unknown', set_name:c.set?.name || 'Unknown set',
+  return { id:c.id, name:c.name || '?', number:String(c.number ?? ''), set_id:c.set?.id || 'unknown', set_name:c.set?.name || 'Unknown set', ...(c.set?.printedTotal > 0 ? { set_total:+c.set.printedTotal } : {}),
     series:c.set?.series || '', release_date:(c.set?.releaseDate || '').replace(/\//g,'-'), artist:c.artist || '', rarity:c.rarity || '',
     dex:c.nationalPokedexNumbers?.[0] ?? null, supertype:c.supertype || '', ...(/^\d{1,3}$/.test(c.level || '') ? { level:String(c.level) } : {}), img_s:safeUrl(c.images?.small), img_l:safeUrl(c.images?.large), custom:false,
     ...(variantsFromApi(c).length ? { variants:variantsFromApi(c), vEv:Object.fromEntries(variantsFromApi(c).map(v => [v, ['Pokémon TCG API']])) } : {}),
@@ -278,6 +280,17 @@ function variantsOf(c, col) {
    You can hide a printing that isn't real, or add one; logged copies always show. */
 const V_ORDER = ['normal','holo','reverse','first'];
 function tcpPrinting(k) { k = String(k).toLowerCase(); return /1st/.test(k) ? 'first' : /reverse/.test(k) ? 'reverse' : /holo/.test(k) ? 'holo' : /normal/.test(k) ? 'normal' : null; }
+/* Live TCGplayer prices from TCGdex (market price per printing, USD, updated daily). Replaces the Pokémon TCG API's
+   TCGplayer figures, which stopped updating. Main value: normal, then holo, 1st edition, reverse — as the API did. */
+function tdTcp(tp) {
+  if (!tp || typeof tp !== 'object') return null;
+  const vars = {}, low = {};
+  for (const [k, v] of Object.entries(tp)) { if (!v || typeof v !== 'object') continue;
+    const vn = tcpPrinting(k), val = +v.marketPrice > 0 ? +v.marketPrice : +v.midPrice > 0 ? +v.midPrice : null;
+    if (vn && val && val < 1e6 && vars[vn] == null) { vars[vn] = val; if (+v.lowPrice > 0) low[vn] = +v.lowPrice; } }
+  const main = ['normal', 'holo', 'first', 'reverse'].find(v => vars[v]); if (!main) return null;
+  return { value:vars[main], metric:`market, ${VARIANTS[main].toLowerCase()} (TCGdex)`, low:low[main] ?? null, updated:String(tp.updated || '').slice(0, 10), vars };
+}
 function printingsFromTd(j, released) {
   const ev = {}, add = (v, s) => { if (v) (ev[v] ||= new Set()).add(s); };
   let weakNormal = false;
@@ -709,8 +722,22 @@ const cardmarketUrl = (c, fallbackName) => c?.cmId > 0 ? `https://www.cardmarket
 /* Cardmarket product id from a TCGdex card: card-level, first variant that has one, or the price record. */
 const cmIdOf = j => [j?.thirdParty?.cardmarket, ...(j?.variants_detailed || []).map(v => v?.thirdParty?.cardmarket), j?.pricing?.cardmarket?.idProduct]
   .map(Number).find(n => Number.isInteger(n) && n > 0 && n < 1e9) || null;
+/* TCGplayer product id from a TCGdex card: card level, else the first plain (non-pattern, unstamped) version that has one.
+   Normal and reverse share one TCGplayer product; Poké Ball / Master Ball have their own (kept in patIds). */
+const tcpIdOf = j => [j?.thirdParty?.tcgplayer, ...(j?.variants_detailed || []).filter(d => !isPattern(String(d?.foil || '').toLowerCase()) && !(d?.stamp || []).length).map(d => d?.thirdParty?.tcgplayer)]
+  .map(Number).find(n => Number.isInteger(n) && n > 0 && n < 1e9) || null;
+const setTotalOf = j => { const n = +(j?.set?.cardCount?.official); return Number.isInteger(n) && n > 0 && n < 2000 ? n : null; };
 const patternCmUrl = (c, v) => { const k = patKey(c, v); return c?.patIds?.[k]?.own ? `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${c.patIds[k].cm}` : ''; };
-const tcgplayerUrl = c => c?.name ? `https://www.tcgplayer.com/search/pokemon/product?q=${encodeURIComponent(`${c.name} ${c.set_name || ''}`.trim())}` : '';
+/* TCGplayer: the exact product page when TCGdex gave us its id. Otherwise a search on name + number/set total
+   ("Venonat 10/214"): name + set alone lists every card of that name in the set, so the first hit could be the wrong one. */
+function tcgplayerUrl(c, v) {
+  if (!c?.name) return '';
+  const p = isPattern(v) ? c.patIds?.[v] : null, id = p ? (p.ownTcp ? p.tcp : null) : c.tcpId;
+  if (id > 0) return `https://www.tcgplayer.com/product/${id}`;
+  const num = String(c.number || '').replace(/^0+(?=\d)/, '');
+  const q = num ? `${c.name} ${num}${c.set_total ? '/' + c.set_total : ' ' + (c.set_name || '')}` : `${c.name} ${c.set_name || ''}`;
+  return `https://www.tcgplayer.com/search/pokemon/product?q=${encodeURIComponent(q.trim())}`;
+}
 const QUALITY = { good:'Good data', fallback:'Fallback figure', stale:'Stale price', manual:'Your value' };
 function qualityText(pi) {
   if (!pi) return 'No price available';
@@ -1330,7 +1357,8 @@ function priceBoxHtml(c, variant) {
   const rows = ['trend', 'avg30', 'avg7', 'low'].map(f => { const list = figs.filter(x => x.fig === f).sort((x, y) => (y.date || '').localeCompare(x.date || ''));
     if (!list.length) return ''; const x = list[0];
     return `<tr${pi.fig === f && pi.src === x.src ? ' class="pick"' : ''}><td>${esc(cap(PRICE_FIG[f]))}<span class="via">via ${x.src.includes('TCGdex') ? 'TCGdex (hourly)' : 'Pokémon TCG API (frozen)'}</span></td><td>${eur(x.value)}</td><td title="${esc(x.date)}"><span class="pdot ${x.fresh ? 'good' : 'stale'}" aria-label="${x.fresh ? 'fresh' : 'stale'}"></span>${esc(short(x.date))}</td></tr>`; }).join('');
-  const tcp = pr.tcp ? `<div class="small muted">TCGplayer (US): ${NATIVE.USD.format(pr.tcp.value)} (${esc(pr.tcp.metric)}) · price date ${esc(pr.tcp.updated || '?')} · <a href="${esc(tcgplayerUrl(c))}" target="_blank" rel="noopener noreferrer">search TCGplayer</a></div>` : '';
+  const tv = pr.tcp ? (variant && variant !== 'any' && pr.tcp.vars?.[variant] > 0 ? pr.tcp.vars[variant] : pr.tcp.value) : null, ur = fxRate('USD');
+  const tcp = pr.tcp ? `<div class="small muted">TCGplayer (US): ${NATIVE.USD.format(tv)}${ur ? ` ≈ ${GBP.format(tv * ur)}` : ''} (${esc(tv === pr.tcp.value ? pr.tcp.metric : `market, ${VARIANTS[variant].toLowerCase()}${/TCGdex/.test(pr.tcp.metric) ? ' (TCGdex)' : ''}`)}) · price date ${esc(pr.tcp.updated || '?')}${/TCGdex/.test(pr.tcp.metric) ? '' : ' <b>(old: Pokémon TCG API, no longer updated — refresh prices)</b>'} · <a href="${esc(tcgplayerUrl(c, variant))}" target="_blank" rel="noopener noreferrer">${(isPattern(variant) ? c.patIds?.[variant]?.ownTcp : c.tcpId) ? 'open on TCGplayer' : 'search TCGplayer'}</a></div>` : '';
   const cmUrl = cardmarketUrl(c);
   return `<div class="pricebox">
     <div class="row" style="justify-content:space-between;align-items:baseline"><span class="big">${priceDot(pi)}${fmtPrice(pi)}${trendTag(pi)}</span><span class="small muted">${esc(pi.metric)}</span></div>
@@ -1401,8 +1429,8 @@ async function tdToCard(j, lang = 'en', signal) {
     series:(lang !== 'en' ? TD_LANGS[lang] + (set?.serie ? ' · ' : '') : '') + (set?.serie || ''), release_date:/^\d{4}-\d{2}-\d{2}$/.test(set?.rel) ? set.rel : '',
     artist:String(j.illustrator || ''), rarity:j.rarity && j.rarity !== 'None' ? String(j.rarity) : '', dex:j.dexId?.[0] ?? null,
     supertype:isMon ? 'Pokémon' : /trainer/i.test(cat) ? 'Trainer' : /energy/i.test(cat) ? 'Energy' : cat, img_s:img ? img + '/low.webp' : '', img_l:img ? img + '/high.webp' : '',
-    custom:false, src:'tcgdex', tdId:String(j.id), ...(cmIdOf(j) ? { cmId:cmIdOf(j) } : {}), ...(lang !== 'en' ? { lang } : {}), ...(variants.length ? { variants, vEv } : {}), ...(Object.keys(patIds).length ? { patIds } : {}), ...(Object.keys(patPx).length ? { patPx } : {}),
-    ...(cm ? { price:{ td:tdPrice(cm), fetched:new Date().toISOString() } } : {}) };
+    custom:false, src:'tcgdex', tdId:String(j.id), ...(cmIdOf(j) ? { cmId:cmIdOf(j) } : {}), ...(tcpIdOf(j) ? { tcpId:tcpIdOf(j) } : {}), ...(setTotalOf(j) ? { set_total:setTotalOf(j) } : {}), ...(lang !== 'en' ? { lang } : {}), ...(variants.length ? { variants, vEv } : {}), ...(Object.keys(patIds).length ? { patIds } : {}), ...(Object.keys(patPx).length ? { patPx } : {}),
+    ...(cm || tdTcp(j.pricing?.tcgplayer) ? { price:{ ...(cm ? { td:tdPrice(cm) } : {}), ...(tdTcp(j.pricing?.tcgplayer) ? { tcp:tdTcp(j.pricing.tcgplayer) } : {}), fetched:new Date().toISOString() } } : {}) };
 }
 /* Fetch full details for brief TCGdex cards, 8 at a time. */
 async function tdFull(briefs, lang, onProgress, signal) {
@@ -1486,8 +1514,11 @@ async function tcgdexPrices(ids, onProgress, signal) {
       if (c.tdId) {
         const j = await tdJson(c.lang || 'en', `/cards/${encodeURIComponent(c.tdId)}`, signal), cm = j?.pricing?.cardmarket;
         if (j && cmIdOf(j)) c.cmId = cmIdOf(j);
+        if (j && tcpIdOf(j)) c.tcpId = tcpIdOf(j); if (j && setTotalOf(j) && !c.set_total) c.set_total = setTotalOf(j);
         if (j) { applyPrintings(c, printingsFromTd(j, c.release_date)); const pid = patternIdsFromTd(j); if (Object.keys(pid).length) c.patIds = pid; else delete c.patIds; const ppx = patternPricesFromTd(j); if (Object.keys(ppx).length) c.patPx = ppx; else delete c.patPx; c.tdParse = TD_PARSE; }
-        if (cm) { c.price ||= {}; c.price.td = tdPrice(cm); c.price.fetched = c.price.td.fetched; got++; }
+        const tcp = tdTcp(j?.pricing?.tcgplayer);
+        if (tcp) { c.price ||= {}; c.price.tcp = tcp; }
+        if (cm) { c.price ||= {}; c.price.td = tdPrice(cm); c.price.fetched = c.price.td.fetched; got++; } else if (tcp) { c.price.fetched = new Date().toISOString(); got++; }
       }
     } catch (e) { if (e.name !== 'AbortError') tdFailed++; /* offline or TCGdex busy: keep what we have, and say so */ }
     onProgress?.(++done, todo.length);
@@ -2666,6 +2697,8 @@ function sanitizeCard(k, c) {
   if (typeof c.fp === 'string' && c.fp.length <= 400) { out.fp = c.fp; if (c.fpParts && typeof c.fpParts === 'object') out.fpParts = Object.fromEntries(['types', 'hp', 'abil', 'atk', 'art'].map(k => [k, str(c.fpParts[k], 200)])); }
   if (/^\d{1,3}$/.test(c.level || '')) out.level = c.level; if (c.lvChecked) out.lvChecked = true;
   if (Number.isInteger(c.cmId) && c.cmId > 0 && c.cmId < 1e9) out.cmId = c.cmId;
+  if (Number.isInteger(c.tcpId) && c.tcpId > 0 && c.tcpId < 1e9) out.tcpId = c.tcpId;
+  if (Number.isInteger(c.set_total) && c.set_total > 0 && c.set_total < 2000) out.set_total = c.set_total;
   if (Array.isArray(c.variants)) out.variants = c.variants.filter(v => V_ALL.includes(v));
   if (c.patIds && typeof c.patIds === 'object') { const pi = {}, n = x => Number.isInteger(+x) && +x > 0 && +x < 1e9 ? +x : null;
     for (const v of PATTERNS) { const x = c.patIds[v]; if (x && typeof x === 'object') pi[v] = { ...(n(x.cm) ? { cm:n(x.cm) } : {}), ...(n(x.tcp) ? { tcp:n(x.tcp) } : {}), own:!!x.own && !!n(x.cm), ownTcp:!!x.ownTcp && !!n(x.tcp) }; }

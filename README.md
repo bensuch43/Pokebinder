@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.11.1
+# PokéBinder Studio v3.11.3
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,19 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.11.3: live TCGplayer prices
+
+- **Where the numbers come from.** The main price is Cardmarket's price guide (trend by default) read from TCGdex, matched to your card by set + number + name and converted from EUR at the ECB rate. Cardmarket is the European market, where common cards often trade for a few pence. TCGplayer is the US market, where the same common can be worth around a dollar. The two figures are different markets, not a matching error.
+- **Bug:** the TCGplayer figure came from the Pokémon TCG API, which has stopped updating, so it could be months or years old.
+- **Fix:** TCGdex's own TCGplayer prices (market price per printing, USD) are now read on every refresh and replace the old figure. Card details show TCGplayer in USD and GBP for the printing you're looking at, and flag a figure as old if it hasn't been refreshed yet. With Settings → price source set to TCGplayer, every value uses these live figures.
+- **Not verified:** field names other than `marketPrice` (`midPrice`, `lowPrice`) are used only as fallbacks; check with the card's Data button if a figure looks wrong.
+
+## v3.11.2: TCGplayer links pinned to the right card
+
+- **Bug:** the TCGplayer link searched name + set ("Venonat Lost Origin"). Where a set has the same Pokémon more than once, the search lists all of them and the top hit could be the wrong card. Prices inside the app weren't affected: they are matched by card id, not by searching.
+- **Fix:** TCGdex gives each card's TCGplayer product id, so the link now opens that product page directly (Poké Ball / Master Ball patterns open their own product when they have one). The id is stored as `tcpId` and filled in on the next price refresh for cards you already have.
+- **Fallback:** with no product id, the search is name + number/printed set total, e.g. `Venonat 10/196` (the set total comes from TCGdex's official card count or the Pokémon TCG API's printedTotal). With no set total it uses name + number + set name. Not verified: how well TCGplayer's own search matches the "10/196" form; the product link avoids relying on it.
 
 ## v3.11.1: a better Cardmarket model, and buying for card value
 
