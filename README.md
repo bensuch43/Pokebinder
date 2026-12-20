@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.11.3
+# PokéBinder Studio v3.11.4
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,10 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.11.4: diagnostic for same-name cards in a set
+
+- The card's **Data** button now also lists the app's stored ids (Cardmarket, TCGplayer, TCGdex), the Cardmarket product the price record belongs to, and every other card with the same name in the same set with the ids TCGdex gives it. Added to diagnose Unbroken Bonds Venonat 10/214 opening Venonat 9/214 on Cardmarket.
 
 ## v3.11.3: live TCGplayer prices
 

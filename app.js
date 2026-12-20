@@ -3,7 +3,7 @@
    CONFIG — change here, nothing else is environment-specific
    ========================================================================== */
 const CONFIG = {
-  version: '3.11.3',
+  version: '3.11.4',
   apiBase: 'https://api.pokemontcg.io/v2',
   pageSize: 250,           // API max
   maxRetries: 2,           // for 429 / 5xx, exponential back-off (then TCGdex takes over for searches)
@@ -618,6 +618,16 @@ document.addEventListener('click', async e => {
   copyTdData(cp.dataset.tdcopy, cp);
 });
 /* One card's raw TCGdex version data, for reporting a problem (copied to the clipboard). */
+/* Other cards with the same name in the same set, with the Cardmarket / TCGplayer ids TCGdex gives them —
+   shows straight away if two of them point at each other's product. */
+async function sameNameSiblings(lang, j) {
+  try {
+    const st = await tdSet(lang, String(j.set?.id || '')), sib = Object.values(st?.m || {}).filter(b => b.id !== j.id && normName(b.name) === normName(j.name)).slice(0, 4);
+    if (!sib.length) return ['same name in this set: none'];
+    return ['same name in this set:', ...await Promise.all(sib.map(async b => { const s = await tdJson(lang, `/cards/${encodeURIComponent(b.id)}`).catch(() => null);
+      return `- ${b.id} #${b.localId}: card-level cm=${s?.thirdParty?.cardmarket ?? '-'} tcp=${s?.thirdParty?.tcgplayer ?? '-'} · versions ${(s?.variants_detailed || []).map(d => `${d.type} cm=${d.thirdParty?.cardmarket ?? '-'}`).join(', ') || '-'} · pricing idProduct ${s?.pricing?.cardmarket?.idProduct ?? '-'} trend ${s?.pricing?.cardmarket?.trend ?? '-'}`; }))];
+  } catch { return ['same name in this set: could not check']; }
+}
 async function copyTdData(id, btn) {
   const c = S.cards[id]; if (!c) return;
   if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
@@ -628,6 +638,8 @@ async function copyTdData(id, btn) {
     else { const vd = Array.isArray(j.variants_detailed) ? j.variants_detailed : [];
       text = [`PokéBinder ${CONFIG.version} · TCGdex data · ${c.lang || 'en'}/${j.id} ${j.name} (${j.rarity || '?'}) · set ${j.set?.name || '?'}`,
         `app: versions ${variantsOf(c).join(', ')} · patterns read ${Object.keys(patternIdsFromTd(j)).join(', ') || 'none'}${typeof c.patSwap === 'boolean' ? (c.patSwap ? ' · swapped by you' : ' · swap turned off by you') : cmSwapAuto(c) ? ' · Cardmarket auto-corrected (crossed with TCGplayer)' : ''}`,
+        `app: card ${c.id} #${c.number} · tdId ${tid} · cmId ${c.cmId ?? '-'} · tcpId ${c.tcpId ?? '-'} · card-level cm=${j.thirdParty?.cardmarket ?? '-'} tcp=${j.thirdParty?.tcgplayer ?? '-'} · pricing idProduct ${j.pricing?.cardmarket?.idProduct ?? '-'} trend ${j.pricing?.cardmarket?.trend ?? '-'}`,
+        ...(await sameNameSiblings(c.lang || 'en', j)),
         `variants: ${JSON.stringify(j.variants || null)}`,
         ...vd.map(d => `- ${d.type}${d.foil ? '/' + d.foil : ''}${(d.stamp || []).length ? ' stamp=' + d.stamp.join('+') : ''} cm=${d.thirdParty?.cardmarket ?? '-'} tcp=${d.thirdParty?.tcgplayer ?? '-'} · cm foil trend ${d.pricing?.cardmarket?.['trend-holo'] ?? '-'} · tcp ${Object.values(d.pricing?.tcgplayer || {}).find(x => x?.marketPrice)?.marketPrice ?? '-'}`)].join('\n'); }
   } catch (e) { text = `${c.name} (${c.id}): couldn't reach TCGdex (${e.message})`; }
