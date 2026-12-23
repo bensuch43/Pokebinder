@@ -1,4 +1,4 @@
-# PokéBinder Studio v3.11.4
+# PokéBinder Studio v3.12.0
 
 Track Pokémon TCG collections down to the printing, plan which binder pocket each card goes in, value everything in GBP, work out trades, and share want or trade lists as a link. Print binder guides and placeholder cards. Runs entirely in the browser and works offline once it's loaded.
 
@@ -107,6 +107,18 @@ What gets flagged, biggest saving first:
 - **⚠ A copy is listed at £x:** the cheapest listing is under half the trend. It's any condition (often Poor), so it's shown as a prompt to check, never as a deal on its own.
 
 **Limits:** these are Cardmarket-wide averages from its hourly price guide, not individual listings, so condition, seller country and postage aren't accounted for. Cards that rarely sell can show big swings. The first scan of a large collection takes a minute or two; Japanese lookups are cached for a week.
+
+## v3.12.0: simpler screens, price corrections, trading from a shared list
+
+- **Offline mode restored.** v3.11.1 to v3.11.4 were packaged with an empty `sw.js`, so the app didn't work offline. Saved data wasn't affected. Packaging now fails if any file is empty or the version numbers don't match, and offline loading is tested.
+- **Less above the content.** On a phone, totals and filters used to fill the first screen of every view. Binder and Checklist now have one progress line (tap it for the full figures) and a search box, with set, status and rarity behind **Filters**. The full figures live on Overview → Summary only, and Overview always covers the whole collection, whatever filters are set. Vendor tabs start with their search box; today's totals are in Ledger and in one line on Stock.
+- **⋯ menu (phones).** Refresh prices, open a shared list, share / export / back up, print, collection settings, new collection, app settings. On Vendor, **+** adds to stock instead of to the collection.
+- **Card details.** Price and copies first; corrections, price tables, target price, card info and printings are folded sections.
+- **Correct any price.** The "your value" box that Poké Ball / Master Ball versions had now works for every printing of every card (`pp` on the card). It overrides all feeds everywhere, is marked blue, and Deals and "best value" ignore that printing's feed trends. You can also paste the right Cardmarket product page (`cmUrl`, www.cardmarket.com only). If two different cards in a set carry the same Cardmarket product id, the details say so. That check only sees cards saved on this device, and can't spot two ids that are simply swapped.
+- **Trade from a shared list.** Open a PokéBinder link and the cards you need (or, for a want list, the ones you can offer) are ticked; one button fills Vendor → Trade, or Buy at the seller's price. Opening someone's two lists in turn fills both sides. On iPhone, tapped links open in Safari, which can't see the home-screen app's data, so use **⋯ → Open a shared list** and paste.
+- **Where cards go.** Each incoming trade or purchase line shows a destination: the collection with an empty pocket for that printing, otherwise Stock. One copy fills the pocket and extras go to stock. Voiding reverses it. Previously everything went to stock.
+- **Turning pages.** One page at a time on a phone (swipe), a two-page spread on wider screens (arrows or arrow keys). **All pages** brings back the scrolling view. No animation with Reduce Motion.
+- **Known limits.** Shared lists match by exact card, so a Japanese print isn't matched to an English card you need. Shared links don't carry condition, so incoming cards start as NM.
 
 ## v3.11.4: diagnostic for same-name cards in a set
 

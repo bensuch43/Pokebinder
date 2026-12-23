@@ -3,7 +3,7 @@
    CONFIG — change here, nothing else is environment-specific
    ========================================================================== */
 const CONFIG = {
-  version: '3.11.4',
+  version: '3.12.0',
   apiBase: 'https://api.pokemontcg.io/v2',
   pageSize: 250,           // API max
   maxRetries: 2,           // for 429 / 5xx, exponential back-off (then TCGdex takes over for searches)
@@ -68,6 +68,10 @@ const VSHORT = { normal:'', holo:'Holo', reverse:'Rev', first:'1st', pokeball:'P
    so they are never given a borrowed price: you set a value (typed in £, or $ straight from PriceCharting). */
 /* What's new: shown once after an update (newest first). Keep each list to three plain bullets. */
 const WHATS_NEW = [
+  { v:'3.12.0', items:['Less in the way: every screen now starts with its own content. Full figures are on Overview → Summary, filters sit behind one button, and the ⋯ button holds refresh, share, print and settings.',
+    'Correct any price: open a card and tap “Price wrong?” to type the right value (£ or $) or paste the right Cardmarket page.',
+    'Trade from a shared list: ⋯ → Open a shared list, paste the link, and the cards you need are ticked ready to trade. Cards you trade or buy go to the collection that needs them, unless you change it.',
+    'Turn binder pages by swiping. Prefer them all at once? Tap All pages under the binder.'] },
   { v:'3.11.3', items:['TCGplayer prices are now live from TCGdex (per printing, updated daily) instead of the Pokémon TCG API’s old figures. Card details show them next to Cardmarket in pounds, so you can see the gap between the two markets. Refresh prices to update.'] },
   { v:'3.11.2', items:['TCGplayer links open the exact card when TCGdex knows its product, so Venonat 10/196 no longer lands on the wrong Venonat. Otherwise they search name + number/set total. Refresh prices once to fill in the product links.'] },
   { v:'3.11.1', items:['Cardmarket estimates now model a minimum card price and postage per order plus per card, fitted from your checks. On your seven checks this roughly halves the error.',
@@ -444,7 +448,7 @@ function render() {
   const col = active();
   renderHeader(col);
   const vendor = UI.view === 'vendor';
-  $('#toolbar').classList.toggle('tabs-only', !col || vendor);   // keep the view tabs reachable; hide collection stats/filters
+  toolbarMode();
   if (col) { syncOwned(col); UI.layout = computeLayout(col); }
   if (vendor) { renderVendor(); return; }
   if (!col) { renderWelcome(); return; }
@@ -455,6 +459,15 @@ function render() {
   renderView();
 }
 
+/* What sits above the view: Binder and Checklist get one progress line plus search; Overview → Summary gets the full
+   figures; the other Overview sections and Vendor get nothing, so their own content starts at the top. */
+function toolbarMode() {
+  const col = active();
+  $('#toolbar').dataset.mode = !col || UI.view === 'vendor' ? 'none' : UI.view === 'sets' ? (ovTab() === 'summary' ? 'summary' : 'overview') : 'cards';
+  $('.appbar').classList.toggle('nocol', !col);
+  const f = UI.filters, n = ['set', 'status', 'rarity'].filter(k => f[k] !== 'all').length;
+  $('#toolbar').classList.toggle('filters-open', !!UI.filtersOpen); $('#f-toggle').setAttribute('aria-expanded', !!UI.filtersOpen); $('#f-toggle').classList.toggle('on', n > 0); $('#f-count').textContent = n || '';
+}
 function renderHeader(col) {
   const sel = $('#col-select');
   sel.innerHTML = S.order.map(id => { const c = S.collections[id]; return `<option value="${esc(id)}"${id === S.activeId ? ' selected' : ''}>${esc(c.name)} (${c.cardIds.length})</option>`; }).join('');
@@ -569,10 +582,13 @@ function patternFeed(c, v) {
 }
 /* Your value wins. Otherwise the pattern's market price, marked amber when the sources look mixed up:
    Cardmarket and TCGplayer more than 3× apart, or a Poké Ball priced well above the same card's Master Ball. */
+const valueKey = (c, v) => v && v !== 'any' ? v : primaryVariant(c);
+const manualOf = (c, v) => { if (!c?.pp) return null; const x = c.pp[valueKey(c, v)]; return x?.gbp > 0 ? x : null; };
+const manualPrice = (x, url) => ({ gbp:x.gbp, native:x.gbp, cur:'GBP', src:x.usd ? `your value ($${x.usd.toFixed(2)})` : 'your value', metric:'value you set', fig:'manual', want:'manual',
+  date:x.at || '', url, fetched:x.at || '', status:'manual', stale:false, fallback:false, trend:null });
 function patternPrice(c, v) {
   const x = c?.pp?.[v];
-  if (x?.gbp > 0) return { gbp:x.gbp, native:x.gbp, cur:'GBP', src:x.usd ? `your value (PriceCharting $${x.usd.toFixed(2)})` : 'your value', metric:'value you set', fig:'manual', want:'manual',
-    date:x.at || '', url:pricechartingUrl(c, v), fetched:x.at || '', status:'manual', stale:false, fallback:false, trend:null };
+  if (x?.gbp > 0) return manualPrice(x, pricechartingUrl(c, v));
   const f = patternFeed(c, v); if (!f) return null;
   const notes = [];
   if (f.cm?.gbp && f.tp?.gbp) { const hi = Math.max(f.cm.gbp, f.tp.gbp), lo = Math.min(f.cm.gbp, f.tp.gbp); if (hi > 1 && hi / lo > 3) notes.push(`Cardmarket ${GBP.format(f.cm.gbp)} vs TCGplayer ${GBP.format(f.tp.gbp)}`); }
@@ -583,11 +599,11 @@ function patternPrice(c, v) {
   return { gbp:f.gbp, native:f.native, cur:f.cur, src:f.src.replace(/\)$/, fixed + ')'), metric:f.metric, fig:f.fig, want:figPref(), date:f.date, url:patternCmUrl(c, v) || pricechartingUrl(c, v), fetched:c.price?.td?.fetched || '',
     status, stale:status === 'stale', fallback:status === 'fallback', trend:null, note:notes.join('; '), feed:f };
 }
-/* Set (or clear) your value for a pattern. Accepts "8.50", "£8.50" or "$11.06" (converted at the current $ rate). */
+/* Set (or clear) your value for one printing of a card. Accepts "8.50", "£8.50" or "$11.06" (converted at the current $ rate). */
 function setPatternValue(id, v, raw) {
-  const c = S.cards[id]; if (!c || !isPattern(v)) return false;
+  const c = S.cards[id]; if (!c || !V_ALL.includes(v)) return false;
   const t = String(raw || '').trim().replace(/,/g, '');
-  if (!t) { if (c.pp) delete c.pp[v]; save(); return true; }
+  if (!t) { if (c.pp) { delete c.pp[v]; if (!Object.keys(c.pp).length) delete c.pp; } save(); return true; }
   const usd = /^(\$|us\$|usd)/i.test(t) || /usd$/i.test(t), n = parseFloat(t.replace(/[^0-9.]/g, ''));
   if (!(n > 0 && n < 1e6)) { toast('Type a value like 8.50 or $11.06', 'warn'); return false; }
   let gbp = n;
@@ -596,17 +612,17 @@ function setPatternValue(id, v, raw) {
   save(); return true;
 }
 function patternValueHtml(id, v, compact) {
-  const c = S.cards[id]; if (!c || !isPattern(v)) return '';
-  const x = c.pp?.[v], f = patternFeed(c, v), mk = f ? patternPrice({ ...c, pp:{} }, v) : null;   // market figure, ignoring your value
+  const c = S.cards[id]; if (!c || !V_ALL.includes(v)) return '';
+  const pat = isPattern(v), x = c.pp?.[v], f = pat ? patternFeed(c, v) : null, mk = !pat || f ? priceOf({ ...c, pp:null }, v) : null;   // market figure, ignoring your value
   const other = f?.cm && f?.tp ? (f.cur === 'EUR' ? `TCGplayer ${NATIVE.USD.format(f.tp.native)}` : `Cardmarket ${NATIVE.EUR.format(f.cm.native)}`) : '';
   const feedLine = mk ? `Market ${priceHtml(mk)}${other ? ` <span class="muted">(${other})</span>` : ''}${mk.note ? `<br><span class="down">${esc(mk.note)}: listings may be mixed up, check before trading</span>` : ''}` : '';
-  return `<div class="ppv${compact ? ' compact' : ''}"><span class="small ppv-h">${esc(VARIANTS[v])} value <span class="muted">${compact ? '(£ or $)' : '(£, or $ from PriceCharting)'}</span></span>
-    <input class="inp" data-ppv="${esc(id)}" data-v="${v}" inputmode="decimal" autocomplete="off" placeholder="${f ? 'market price' : 'e.g. 8.50'}" value="${x ? x.gbp.toFixed(2) : ''}" aria-label="${esc(VARIANTS[v])} value in pounds, or dollars with a $ sign">
+  return `<div class="ppv${compact ? ' compact' : ''}"><span class="small ppv-h">${esc(VARIANTS[v])} value <span class="muted">(£, or $)</span></span>
+    <input class="inp" data-ppv="${esc(id)}" data-v="${v}" inputmode="decimal" autocomplete="off" placeholder="${mk?.gbp != null ? mk.gbp.toFixed(2) : 'e.g. 8.50'}" value="${x ? x.gbp.toFixed(2) : ''}" aria-label="${esc(VARIANTS[v])} value in pounds, or dollars with a $ sign">
     <span class="ppv-links"><a class="btn sm ghost" href="${esc(pricechartingUrl(c, v))}" target="_blank" rel="noopener noreferrer">PriceCharting</a>${patternCmUrl(c, v) ? `<a class="btn sm ghost" href="${esc(patternCmUrl(c, v))}" target="_blank" rel="noopener noreferrer">Cardmarket</a>` : ''}
       ${c.patIds?.pokeball && c.patIds?.masterball ? `<button type="button" class="btn sm ghost" data-patswap="${esc(id)}" aria-pressed="${cmSwapped(c)}" title="${typeof c.patSwap === 'boolean' ? 'Your setting. Tap to go back to automatic.' : cmSwapAuto(c) ? 'Cardmarket listings were the wrong way round in TCGdex and have been corrected automatically. Tap if that is wrong.' : 'Cardmarket link and price for Poké Ball and Master Ball the wrong way round? Tap to swap them (Cardmarket only).'}" aria-label="Cardmarket Poké Ball and Master Ball swap">${typeof c.patSwap === 'boolean' ? (c.patSwap ? 'Swapped (you) ✓' : 'Not swapped (you)') : cmSwapAuto(c) ? 'Auto-fixed ✓' : 'Swapped?'}</button>` : ''}
-      ${c.custom ? '' : `<button type="button" class="btn sm ghost" data-tdcopy="${esc(id)}" title="Copy this card's raw TCGdex data to report a problem">Data</button>`}</span>
+      ${c.custom || !pat ? '' : `<button type="button" class="btn sm ghost" data-tdcopy="${esc(id)}" title="Copy this card's raw TCGdex data to report a problem">Data</button>`}</span>
     ${x ? `<small class="muted">Your value: ${x.usd ? `$${x.usd.toFixed(2)} → ` : ''}set ${esc(x.at)}${feedLine ? ` · overrides ${feedLine.replace(/^Market /, 'market ')}` : ''}. Clear the box to use the market price.</small>`
-      : feedLine ? `<small>${feedLine}. Type a value to override it.</small>` : `<small class="muted">${compact ? 'No market price yet — refresh prices, or look it up.' : 'No market price for this pattern yet. Refresh prices, or look it up and type a value.'}</small>`}</div>`;
+      : feedLine ? `<small>${feedLine}. Type a value to override it.</small>` : `<small class="muted">${compact ? 'No market price yet — refresh prices, or look it up.' : 'No market price yet. Look it up and type a value.'}</small>`}</div>`;
 }
 document.addEventListener('click', async e => {
   const sw = e.target.closest?.('[data-patswap]'), cp = e.target.closest?.('[data-tdcopy]'); if (!sw && !cp) return;
@@ -656,6 +672,7 @@ document.addEventListener('change', e => {
 /* Price for a card, or for one printing of it (entries carry .variant; or pass one explicitly). */
 function priceOf(c, variant = c?.variant) {
   if (isPattern(variant)) return patternPrice(c, variant);
+  const own = manualOf(c, variant); if (own) return manualPrice(own, cardmarketUrl(c));   // your correction wins over every feed
   const pr = c?.price; if (!pr) return null;
   const pref = S.settings.priceSource || CONFIG.priceSource;
   if (pref !== 'tcgplayer' && (pr.cm || pr.td)) {
@@ -729,13 +746,20 @@ const fmtPrice = pi => !pi ? '—' : pi.gbp != null ? GBP.format(pi.gbp) : NATIV
 /* prices.pokemontcg.io redirect links no longer load, so link to each marketplace's own search instead. */
 /* Cardmarket product page when TCGdex gave us the product id (Products?idProduct=…), otherwise a name search.
    Japanese/Korean/Chinese cards fall back to searching the English name you pass as `fallbackName`, as Cardmarket lists them in English. */
-const cardmarketUrl = (c, fallbackName) => c?.cmId > 0 ? `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${c.cmId}`
+/* A Cardmarket product address pasted by you. Only www.cardmarket.com product pages are accepted. */
+function cleanCmUrl(raw) {
+  try { const u = new URL(String(raw).trim()); u.hash = '';
+    const ok = u.protocol === 'https:' && u.hostname === 'www.cardmarket.com' && /^\/[a-z]{2}\/Pokemon\/Products(\/Singles\/|$|\?)/i.test(u.pathname) && (u.pathname.length > 25 || /^\d+$/.test(u.searchParams.get('idProduct') || ''));
+    return ok && u.href.length <= 300 && !u.username && !u.port ? u.href : ''; } catch { return ''; }
+}
+const cardmarketUrl = (c, fallbackName) => c?.cmUrl ? c.cmUrl : c?.cmId > 0 ? `https://www.cardmarket.com/en/Pokemon/Products?idProduct=${c.cmId}`
   : (fallbackName || (!c?.lang && c?.name)) ? `https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=${encodeURIComponent(fallbackName || c.name)}` : '';
 /* Cardmarket product id from a TCGdex card: card-level, first variant that has one, or the price record. */
 const cmIdOf = j => [j?.thirdParty?.cardmarket, ...(j?.variants_detailed || []).map(v => v?.thirdParty?.cardmarket), j?.pricing?.cardmarket?.idProduct]
   .map(Number).find(n => Number.isInteger(n) && n > 0 && n < 1e9) || null;
 /* TCGplayer product id from a TCGdex card: card level, else the first plain (non-pattern, unstamped) version that has one.
    Normal and reverse share one TCGplayer product; Poké Ball / Master Ball have their own (kept in patIds). */
+const cmTwin = c => c?.cmId > 0 && !c.cmUrl ? Object.values(S.cards).find(x => x.id !== c.id && x.cmId === c.cmId && x.set_id === c.set_id && normNo(x.number) !== normNo(c.number)) || null : null;
 const tcpIdOf = j => [j?.thirdParty?.tcgplayer, ...(j?.variants_detailed || []).filter(d => !isPattern(String(d?.foil || '').toLowerCase()) && !(d?.stamp || []).length).map(d => d?.thirdParty?.tcgplayer)]
   .map(Number).find(n => Number.isInteger(n) && n > 0 && n < 1e9) || null;
 const setTotalOf = j => { const n = +(j?.set?.cardCount?.official); return Number.isInteger(n) && n > 0 && n < 2000 ? n : null; };
@@ -818,7 +842,7 @@ async function refreshPrices() {
 
 function renderProgress() {
   const col = active(); if (!col) return;
-  const cards = UI.layout.cards, fa = filtersActive();
+  const cards = UI.layout.cards, fa = filtersActive() && UI.view !== 'sets';   // Overview always shows the whole collection
   const base = fa ? cards.filter(c => matches(c, col)) : cards;
   const own = base.filter(c => col.owned[c.id]).length, p = pct(own, base.length);
   $('#prog-text').textContent = `${own} / ${base.length}`;
@@ -826,7 +850,9 @@ function renderProgress() {
     if (done && was === false && !(UI.cheered ||= {})[col.id]) { UI.cheered[col.id] = true; celebrate($('#st-ring')); toast(`“${col.name}” is complete: every pocket filled`, 'success'); }
     UI.prevDone[col.id] = done; }
   $('#st-ring').style.setProperty('--p', p); $('#st-ring').dataset.label = p + '%';
-  $('#prog-bar').style.width = p + '%';
+  $('#prog-bar').style.width = $('#strip-bar').style.width = p + '%';
+  $('#strip-text').textContent = `${own} / ${base.length}${fa ? ' shown' : ''}`;
+  toolbarMode();
   const pages = UI.layout.pages.length, spares = col.cardIds.reduce((n, id) => n + (S.cards[id] ? spareCount(col, S.cards[id]) : 0), 0);
   $('#prog-filter').textContent = fa ? 'Filtered view' : `${pages} binder page${pages === 1 ? '' : 's'}${spares ? ` · ${spares} spare${spares === 1 ? '' : 's'}` : ''}`;
   // values
@@ -840,12 +866,13 @@ function renderProgress() {
   const M = buyModel(), buyN = M.n ? base.filter(c => !col.owned[c.id]).reduce((n, c) => { const g = priceOf(c)?.gbp; return g != null ? n + buyCost(g, M) : n; }, 0) : 0;
   $('#sv-need-s').textContent = any ? `${base.length - own} needed${buyN ? ` · ≈ ${GBP.format(buyN)} to buy` : ''}${vn.unpriced ? ` · ${vn.unpriced} unpriced` : ''}` : '';
   $('#sv-need-s').title = buyN ? 'Guide price above; “to buy” is the Cardmarket estimate from your Shopping Wizard checks, before postage' : '';
+  $('#strip-val').textContent = any ? `${GBP.format(t.value)} owned · ${GBP.format(vn.gbp)} to go` : 'No prices yet';
   const pl = $('#sv-pl');
   if (t.withPaid) { pl.textContent = (t.pl >= 0 ? '+' : '−') + GBP.format(Math.abs(t.pl)); pl.className = 'v ' + (t.pl >= 0 ? 'up' : 'down');
     $('#sv-pl-s').textContent = `on ${t.withPaid} cop${t.withPaid === 1 ? 'y' : 'ies'} · paid ${GBP.format(t.paid)}`; }
-  else { pl.textContent = '—'; pl.className = 'v'; $('#sv-pl-s').textContent = 'Add what you paid in card details'; }
-  const q = { good:0, fallback:0, stale:0 }; base.forEach(e => { const pi = priceOf(e); if (pi) q[pi.status]++; });
-  $('#prog-value').innerHTML = all.priced ? `${esc(src)} · <span class="pwrap" title="Your chosen figure, under ${CONFIG.priceStaleDays} days old"><span class="pdot good"></span>${q.good} good</span> · <span class="pwrap" title="Fresh fallback figure"><span class="pdot fallback"></span>${q.fallback} fallback</span> · <span class="pwrap" title="Only old prices — refresh"><span class="pdot stale"></span>${q.stale} stale</span>` : (all.unconverted ? 'Prices loaded but no exchange rate yet — check Settings' : 'No prices yet');
+  else { pl.textContent = '—'; pl.className = 'v'; $('#sv-pl-s').textContent = 'Add prices paid'; }
+  const q = { good:0, fallback:0, stale:0, manual:0 }; base.forEach(e => { const pi = priceOf(e); if (pi) q[pi.status]++; });
+  $('#prog-value').innerHTML = all.priced ? `${esc(src)} · <span class="pwrap" title="Your chosen figure, under ${CONFIG.priceStaleDays} days old"><span class="pdot good"></span>${q.good} good</span> · <span class="pwrap" title="Fresh fallback figure"><span class="pdot fallback"></span>${q.fallback} fallback</span> · <span class="pwrap" title="Only old prices — refresh"><span class="pdot stale"></span>${q.stale} stale</span>${q.manual ? ` · <span class="pwrap" title="Prices you corrected"><span class="pdot manual"></span>${q.manual} yours</span>` : ''}` : (all.unconverted ? 'Prices loaded but no exchange rate yet — check Settings' : 'No prices yet');
 }
 
 function renderView() {
@@ -855,6 +882,7 @@ function renderView() {
     v.innerHTML = `<div class="empty-msg">${ic('layers')}<p style="margin:0">This collection is empty.</p><div class="row" style="justify-content:center"><button class="btn primary" data-act="add-cards">${ic('search', 'sm')}Add cards</button><button class="btn" data-act="custom-card">${ic('plus', 'sm')}Custom card</button></div></div>`;
     return;
   }
+  toolbarMode();
   if (UI.view === 'list') v.innerHTML = listHtml(col);
   else if (UI.view === 'sets') v.innerHTML = overviewHtml(col);
   else if (UI.view === 'vendor') { renderVendor(); return; }
@@ -892,13 +920,61 @@ function binderHtml(col) {
     return out ? `<div class="flat">${out}</div>` : `<div class="empty-msg">No cards match these filters.</div>`;
   }
   const items = L.pages.map(pageHtml);
+  const modeBtn = `<button type="button" class="btn sm ghost" data-act="binder-mode">${ic(binderMode() === 'flip' ? 'grid' : 'binder', 'sm')}${binderMode() === 'flip' ? 'All pages' : 'One page'}</button>`;
+  if (binderMode() === 'flip' && L.pages.length > 1) {
+    const U = flipUnits(col), at = flipAt(col, U);
+    const name = i => { const p = L.pages[i], f = p?.find(Boolean); return `${i + 1} of ${L.pages.length}${f ? ` · ${f.set_name}` : ''}`; };
+    return `<div class="flipbar"><button type="button" class="btn icon" data-act="flip" data-d="-1" aria-label="Previous page"${at ? '' : ' disabled'}>‹</button>
+      <select class="inp" id="flip-jump" aria-label="Go to page">${L.pages.map((_, i) => `<option value="${i}"${U[at].includes(i) && i === U[at].find(x => x != null) ? ' selected' : ''}>${esc(name(i))}</option>`).join('')}</select>
+      <button type="button" class="btn icon" data-act="flip" data-d="1" aria-label="Next page"${at < U.length - 1 ? '' : ' disabled'}>›</button></div>
+      <div class="flip${narrow.matches ? '' : ' two'}" id="flip">${U[at].map(i => i === null ? '<div class="page cover">Inside front cover</div>' : i === undefined ? '<div></div>' : items[i]).join('')}</div>
+      <div class="row" style="justify-content:center;margin-top:10px">${modeBtn}</div>`;
+  }
   if (col.startRight) items.unshift(`<div class="page cover">Inside front cover</div>`);
-  let html = '';
+  let html = L.pages.length > 1 ? `<div class="row" style="justify-content:flex-end;margin-bottom:8px">${modeBtn}</div>` : '';
   for (let i = 0, s = 1; i < items.length; i += 2, s++) {
     html += `<section class="spread"><div class="spread-label">Spread ${s}</div>${items[i]}${items[i + 1] || '<div></div>'}</section>`;
   }
   return html;
 }
+/* ---------- turning pages ----------
+   One page at a time on a phone, a two-page spread on a wider screen. The page you're on is remembered per collection
+   (by page number, so rotating the device keeps your place). The turn itself is decoration: with Reduce Motion the
+   page just changes. */
+const narrow = matchMedia('(max-width:860px)');
+const binderMode = () => S.settings.binderMode === 'scroll' ? 'scroll' : 'flip';
+function flipUnits(col) {   // [[page], …] or [[left, right], …]; null = inside cover
+  const n = UI.layout.pages.length, all = [...Array(n).keys()]; if (narrow.matches) return all.map(i => [i]);
+  const seq = col.startRight ? [null, ...all] : all, out = []; for (let i = 0; i < seq.length; i += 2) out.push([seq[i], seq[i + 1]]); return out;
+}
+const flipAt = (col, U) => { const pg = Math.max(0, Math.min(UI.layout.pages.length - 1, UI.flipPage?.[col.id] || 0)); return Math.max(0, U.findIndex(u => u.includes(pg))); };
+function flipTo(d, page) {
+  const col = active(), box = $('#flip'); if (!col || !box || UI.flipping) return;
+  const U = flipUnits(col), at = flipAt(col, U), to = page != null ? U.findIndex(u => u.includes(page)) : at + d;
+  if (to < 0 || to >= U.length || to === at) return;
+  const next = to > at, old = [...box.children].map(x => x.cloneNode(true)), focus = document.activeElement?.closest?.('[data-act=flip]')?.dataset.d;
+  (UI.flipPage ||= {})[col.id] = U[to].find(x => x != null); renderView();
+  if (focus) $(`[data-act=flip][data-d="${focus}"]`)?.focus({ preventScroll:true });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // the turning sheet: old page on the front, new page on the back, hinged at the spine
+  const now = $('#flip'), kids = [...now.children], two = !narrow.matches, side = two && next ? 1 : 0, sheet = document.createElement('div');
+  sheet.className = `sheet ${next ? 'fwd' : 'rev'}`; sheet.setAttribute('aria-hidden', 'true');
+  const face = (el, cls) => { const f = document.createElement('div'); f.className = 'face ' + cls; el.querySelectorAll?.('[tabindex]').forEach(x => x.removeAttribute('tabindex')); f.append(el); return f; };
+  let under = null;
+  if (two) { sheet.append(face(old[side], 'front'), face(kids[1 - side].cloneNode(true), 'back')); under = old[1 - side]; under.classList.add('under'); under.style.gridColumn = 2 - side; now.append(under); sheet.style.gridColumn = side + 1; }
+  else sheet.append(face((next ? old[0] : kids[0]).cloneNode(true), 'front'));
+  now.append(sheet); sheet.querySelectorAll('.pocket').forEach(x => x.classList.add('loaded'));
+  UI.flipping = true; const end = () => { sheet.remove(); under?.remove(); UI.flipping = false; };
+  sheet.addEventListener('animationend', end, { once:true }); setTimeout(() => { if (UI.flipping && sheet.isConnected) end(); UI.flipping = false; }, 700);
+}
+narrow.addEventListener('change', () => { if (UI.view === 'binder' && active() && !UI.share) renderView(); });
+document.addEventListener('change', e => { if (e.target.id === 'flip-jump') flipTo(0, +e.target.value); });
+{ let x0 = null, y0 = 0;
+  $('#view').addEventListener('touchstart', e => { const on = e.touches.length === 1 && e.target.closest('#flip'); x0 = on ? e.touches[0].clientX : null; y0 = on ? e.touches[0].clientY : 0; }, { passive:true });
+  $('#view').addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) { if (e.cancelable) e.preventDefault(); flipTo(dx < 0 ? 1 : -1); } }); }   // preventDefault: a swipe never ticks a card
+document.addEventListener('keydown', e => { if (UI.view !== 'binder' || UI.share || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]') || e.target.matches?.('input,select,textarea')) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { if (!$('#flip')) return; e.preventDefault(); flipTo(e.key === 'ArrowRight' ? 1 : -1); } });
 
 function listHtml(col) {
   const L = UI.layout;
@@ -911,7 +987,7 @@ function listHtml(col) {
       ${nCustom ? `<button class="btn sm" data-act="match-custom">${ic('search', 'sm')}Match to TCGdex</button>` : ''}</div>
       ${rep?.missed.length ? `<details class="small muted" style="margin-top:6px"><summary>${rep.done} matched last time · ${rep.missed.length} couldn't be matched</summary><ul style="margin:6px 0 0 18px;padding:0">${rep.missed.slice(0, 200).map(m => `<li>${esc(m)}</li>`).join('')}</ul></details>` : ''}</div>` : '';
   return `${banner}<div class="panel"><div class="bulk"><span class="small muted">${rows.length} card${rows.length === 1 ? '' : 's'} · tap a row to tick it off</span>
-    <div class="row"><button class="btn sm" data-act="bulk-own">${ic('check', 'sm')}Mark shown as owned</button><button class="btn sm" data-act="bulk-need">Mark shown as needed</button></div></div>
+    <details class="bulk-more small"><summary>Mark all</summary><div class="row"><button class="btn sm" data-act="bulk-own">${ic('check', 'sm')}Owned</button><button class="btn sm" data-act="bulk-need">Needed</button></div></details></div>
     <div style="overflow-x:auto"><table class="tbl"><thead><tr><th><span class="sr">Owned</span></th><th>Card</th><th class="hide-m">No.</th><th class="hide-m">Set</th><th class="hide-m">Released</th><th class="hide-m">Rarity</th><th class="hide-m">Qty</th><th data-sort="value" data-act="sort-value" title="Sort by value" aria-sort="${UI.listSort === 'value' ? 'descending' : 'none'}">${UI.listSort === 'value' ? 'Value ↓' : 'Value'}</th><th>Binder</th><th><span class="sr">Details</span></th></tr></thead><tbody>
     ${rows.map(c => { const own = !!col.owned[c.id], p = L.pos.get(c.id), pi = priceOf(c), q = entryQty(col, c);
       return `<tr data-id="${esc(c.id)}" data-act="toggle" class="${own ? 'owned' : ''}"><td><span class="ck" role="checkbox" aria-checked="${own}" aria-label="${own ? 'Owned' : 'Needed'}">${ic('check')}</span></td>
@@ -935,7 +1011,8 @@ function overviewHtml(col) {
     .map(([k, n]) => `<button role="tab" data-act="ovtab" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>`;
   const body = tab === 'deals' ? dealsHtml(col) : tab === 'shop' ? (completeHtml(col) || `<section class="panel"><h2>Shopping list</h2><p class="small muted" style="margin:0">Nothing to buy: every pocket in this collection is filled.</p></section>`)
     : tab === 'reprints' ? reprintsHtml(col) : summaryHtml(col, d, need);
-  return `<div class="ov">${bar}${body}</div>`;
+  $('#ov-bar').innerHTML = bar;   // lives in the toolbar so it doesn't move when the figures under it come and go
+  return `<div class="ov">${body}</div>`;
 }
 function summaryHtml(col, d, need) {
   const t = ownedTotals(col);
@@ -965,7 +1042,7 @@ const DEAL_DEFAULTS = { scope:'needed', dip:10, min:1, jp:true, auto:true };
 const dealCfg = col => ({ ...DEAL_DEFAULTS, ...(col.deals || {}) });
 /* Cardmarket figures for one printing, from TCGdex (reverse holos use the "-holo" columns). */
 function tdFigs(c, v) {
-  const td = c?.price?.td; if (!td || !isFresh(td.updated)) return null;
+  const td = c?.price?.td; if (!td || !isFresh(td.updated) || manualOf(c, v)) return null;   // you've corrected this price, so the feed's dips and trends don't apply
   const rev = v === 'reverse';
   const f = { avg7:rev ? td.avg7H : td.avg7, avg30:rev ? td.avg30H : td.avg30, trend:rev ? td.trendH : td.trend, low:rev ? td.lowH : td.low, date:td.updated };
   return f.avg30 > 0 ? f : null;
@@ -1274,42 +1351,53 @@ function openInfo(entryId) {
   const addable = V_ALL.filter(v => !vlist.includes(v));
   const t = ownedTotals(col, [id]), spares = sparesOf(col, c);
   $('#i-title').textContent = dispName(entry);
-  $('#i-body').innerHTML = `<div class="info-grid">
+  if (UI.infoFor !== entryId) { UI.infoFor = entryId; UI.infoFolds = new Set(); }   // sections you open stay open while you're on this card
+  const F = UI.infoFolds, fold = (k, title, sub, body) => `<details class="fold" data-fold="${k}"${F.has(k) ? ' open' : ''}><summary><span><b>${title}</b>${sub ? ` <span class="muted">${sub}</span>` : ''}</span></summary><div class="fold-b">${body}</div></details>`;
+  const shownV = valueKey(c, entry.variant), pi = priceOf(c, shownV), fixed = V_ALL.some(v => c.pp?.[v]) || c.cmUrl, target = col.targets?.[id];
+  const num = `${esc(c.number || '—')}${c.set_total ? '/' + c.set_total : ''}`;
+  $('#i-body').innerHTML = `<div class="hero-card">
     ${img ? `<img src="${esc(img)}" alt="${esc(c.name)}">` : `<div class="page cover">No image</div>`}
-    <div><dl class="kv">
-      <dt>Number</dt><dd class="mono">${esc(c.number || '—')}</dd>
-      <dt>Set</dt><dd>${esc(c.set_name)} <span class="muted mono small">${esc(c.set_id)}</span></dd>
-      <dt>Released</dt><dd>${esc(c.release_date || '—')}</dd>
-      <dt>Rarity</dt><dd>${esc(c.rarity || '—')}</dd>
-      <dt>Artist</dt><dd><input id="i-artist" class="inp" style="font-size:14px" value="${esc(c.artist)}" maxlength="80" placeholder="Not credited — type to set" aria-label="Artist">${c.artist_assigned ? '<small>set by you</small>' : c.artist_tcgdex ? '<small>credit from TCGdex (blank in the Pokémon TCG API)</small>' : ''}</dd>
-      ${c.dex ? `<dt>Pokédex</dt><dd>#${c.dex}</dd>` : ''}
-      <dt>Binder</dt><dd>${esc(posLabel(col, p))}</dd>
-      ${els.length ? `<dt>Also owned in</dt><dd>${els.map(esc).join(', ')}</dd>` : ''}
-    </dl>
-    ${priceBoxHtml(c, entry.variant)}
-    ${c.custom ? '' : `<div class="target-row"><label class="f" for="i-target">Your target price (£)</label>
-      <input id="i-target" class="inp" inputmode="decimal" autocomplete="off" placeholder="e.g. 25.00" value="${col.targets?.[id] > 0 ? col.targets[id].toFixed(2) : ''}" aria-describedby="i-target-h">
-      <small class="muted" id="i-target-h">Deals flags this card when its price is at or below this. Leave blank for none.</small></div>`}
-    </div></div>
+    <div class="hero-main"><p class="small muted" style="margin:0">${num} · ${esc(c.set_name)}<br>${esc([c.rarity, c.artist].filter(Boolean).join(' · ') || 'No artist credit')}</p>
+      ${priceHeroHtml(c, shownV, pi)}</div></div>
     <section class="inv" aria-label="Your copies">
       <div class="row" style="justify-content:space-between"><b>Your copies</b><span class="small muted">${t.copies ? `${t.copies} held${spares.length ? ` · ${spares.reduce((n, s) => n + s.n, 0)} spare` : ''}${t.value ? ` · worth ${GBP.format(t.value)}` : ''}${t.withPaid ? ` · <span class="${t.pl >= 0 ? 'up' : 'down'}">${t.pl >= 0 ? '+' : '−'}${GBP.format(Math.abs(t.pl))}</span>` : ''}` : 'None yet'}</span></div>
-      ${vlist.map(v => { const r = rec[v] || {}, pv = (r.l === 'ja' && bestJp(c, v === 'any' ? primaryVariant(c, col) : v)?.pi) || priceOf(c, v === 'any' ? primaryVariant(c, col) : v);
+      ${vlist.map(v => { const r = rec[v] || {}, rv = v === 'any' ? primaryVariant(c, col) : v, pv = (r.l === 'ja' && bestJp(c, rv)?.pi) || priceOf(c, rv);
+        const set = [r.c, r.p ? `paid ${GBP.format(r.p)}` : '', r.d ? new Date(r.d).toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'2-digit' }) : '', r.l && r.l !== 'en' ? LANGS[r.l] : ''].filter(Boolean);
         return `<div class="inv-row" data-v="${v}">
           <div><span class="vn">${VARIANTS[v]}</span>${pv ? ` <span class="small muted">· ${priceHtml(pv)} each</span>` : ''}</div>
           <div class="stepper" role="group" aria-label="${VARIANTS[v]} quantity"><button type="button" data-q="-1" aria-label="One fewer">${ic('minus', 'sm')}</button><output>${r.q || 0}</output><button type="button" data-q="1" aria-label="One more">${ic('plus', 'sm')}</button></div>
-          <div class="more">
+          ${r.q > 0 || set.length ? `<details class="copy-more" data-fold="copy-${v}"${F.has('copy-' + v) ? ' open' : ''}><summary class="small">${set.length ? esc(set.join(' · ')) : 'Add condition, price paid or language'}</summary><div class="more">
             <select class="inp" data-f="c" aria-label="${VARIANTS[v]} condition"><option value="">Condition</option>${CONDITIONS.map(k => `<option${r.c === k ? ' selected' : ''}>${k}</option>`).join('')}</select>
             <input class="inp" data-f="p" inputmode="decimal" placeholder="Paid £ each" aria-label="${VARIANTS[v]} price paid per copy (£)" value="${r.p ? esc(r.p) : ''}">
             <input class="inp date" data-f="d" type="date" aria-label="${VARIANTS[v]} date paid" value="${esc(r.d || '')}">
             ${c.lang ? '' : `<select class="inp" data-f="l" aria-label="${VARIANTS[v]} language">${Object.entries(LANGS).map(([k, n]) => `<option value="${k}"${(r.l || 'en') === k ? ' selected' : ''}>${n}</option>`).join('')}</select>`}
-          </div>${isPattern(v) ? patternValueHtml(id, v, true) : ''}${r.q > 0 && r.l && r.l !== 'en' ? `<p class="small muted lang-note">${r.l === 'ja' ? (bestJp(c, v) ? `${LANGS.ja} copy — counts for this slot, valued at the matching Japanese print (${esc(bestJp(c, v).c.set_name)} ${esc(bestJp(c, v).c.number)}, ${GBP.format(bestJp(c, v).pi.gbp)}).` : `${LANGS.ja} copy — counts for this slot. No matching Japanese print found yet, so it's valued at the English price.`) : `${esc(LANGS[r.l])} copy — counts for this slot, valued at the card's Cardmarket price (Cardmarket doesn't split prices by language).`}</p>` : ''}</div>`; }).join('')}
-      ${c.custom ? '' : `<div class="printings small"><b>Printings that exist</b> <button type="button" class="btn sm ghost" data-tdcopy="${esc(id)}" style="float:right">TCGdex data</button>
+          </div></details>` : ''}${r.q > 0 && r.l && r.l !== 'en' ? `<p class="small muted lang-note">${r.l === 'ja' ? (bestJp(c, v) ? `${LANGS.ja} copy — counts for this slot, valued at the matching Japanese print (${esc(bestJp(c, v).c.set_name)} ${esc(bestJp(c, v).c.number)}, ${GBP.format(bestJp(c, v).pi.gbp)}).` : `${LANGS.ja} copy — counts for this slot. No matching Japanese print found yet, so it's valued at the English price.`) : `${esc(LANGS[r.l])} copy — counts for this slot, valued at the card's Cardmarket price (Cardmarket doesn't split prices by language).`}</p>` : ''}</div>`; }).join('')}
+    </section>
+    ${fold('fix', 'Correct the price', fixed ? '· corrected by you' : '· if it looks wrong', `
+      ${vlist.filter(v => v !== 'any').map(v => patternValueHtml(id, v, true)).join('') || patternValueHtml(id, shownV, true)}
+      ${c.custom ? '' : `<label class="f" for="i-cmurl" style="margin-top:10px">Cardmarket page for this card</label>
+        <input id="i-cmurl" class="inp" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the right page's address" value="${esc(c.cmUrl || '')}">
+        <small class="muted">Only needed if the Cardmarket link opens a different card. This fixes the link; type the right price above too, because the feed's price belongs to the wrong page.</small>`}`)}
+    ${c.custom ? '' : fold('price', 'Price details', '', priceBoxHtml(c, shownV))}
+    ${c.custom ? '' : fold('target', 'Target price', target > 0 ? `· ${GBP.format(target)}` : '· none', `<input id="i-target" class="inp" inputmode="decimal" autocomplete="off" placeholder="e.g. 25.00" aria-label="Your target price in pounds" value="${target > 0 ? target.toFixed(2) : ''}" aria-describedby="i-target-h">
+      <small class="muted" id="i-target-h">Deals flags this card when its price is at or below this. Leave blank for none.</small>`)}
+    ${fold('info', 'Card info and printings', '', `<dl class="kv">
+      <dt>Binder</dt><dd>${esc(posLabel(col, p))}</dd>
+      <dt>Released</dt><dd>${esc(c.release_date || '—')}</dd>
+      ${c.dex ? `<dt>Pokédex</dt><dd>#${c.dex}</dd>` : ''}
+      <dt>Artist</dt><dd><input id="i-artist" class="inp" style="font-size:16px" value="${esc(c.artist)}" maxlength="80" placeholder="Not credited — type to set" aria-label="Artist">${c.artist_assigned ? '<small>set by you</small>' : c.artist_tcgdex ? '<small>credit from TCGdex (blank in the Pokémon TCG API)</small>' : ''}</dd>
+      ${els.length ? `<dt>Also owned in</dt><dd>${els.map(esc).join(', ')}</dd>` : ''}</dl>
+      ${c.custom ? '' : `<div class="printings small"><b>Printings that exist</b>
         <ul>${V_ALL.filter(v => c.variants?.includes(v) || c.vEv?.[v] || c.vHide?.includes(v)).map(v => { const hidden = c.vHide?.includes(v), srcs = c.vEv?.[v] || [], held = rec[v]?.q > 0;
           return `<li${hidden ? ' class="off"' : ''}><span><b>${VARIANTS[v]}</b> <span class="muted">${hidden ? 'hidden by you' : srcs.length ? 'per ' + esc(srcs.join(', ')) : 'listed'}</span></span>${held ? '<span class="muted">you have copies</span>' : `<button type="button" class="btn sm ghost" data-pv="${v}">${hidden ? 'Restore' : 'Not a real printing'}</button>`}</li>`; }).join('') || '<li class="muted">Not known yet — refresh this price to check.</li>'}</ul></div>`}
-      ${addable.length ? `<div class="row"><select id="i-addv" class="inp" style="flex:1" aria-label="Add a printing">${addable.map(v => `<option value="${v}">${VARIANTS[v]}</option>`).join('')}</select><button class="btn sm" id="i-addv-go">${ic('plus', 'sm')}Add printing</button></div>` : ''}
-    </section>
-    ${others.length ? `<div class="row"><select id="i-copy-to" class="inp" style="flex:1" aria-label="Copy to collection">${others.map(cid => `<option value="${esc(cid)}">${esc(S.collections[cid].name)}</option>`).join('')}</select><button class="btn sm" id="i-copy">${ic('copy', 'sm')}Copy to</button></div>` : ''}
-    ${c.custom ? '' : `<p class="small muted" style="margin:0">Card data: ${c.src === 'tcgdex' ? 'TCGdex' : 'Pokémon TCG API'} · <span class="mono">${esc(c.id)}</span></p>`}`;
+      ${addable.length ? `<div class="row" style="flex-wrap:nowrap"><select id="i-addv" class="inp" style="flex:1" aria-label="Add a printing">${addable.map(v => `<option value="${v}">${VARIANTS[v]}</option>`).join('')}</select><button class="btn sm" id="i-addv-go">${ic('plus', 'sm')}Add printing</button></div>` : ''}
+      ${others.length ? `<div class="row" style="flex-wrap:nowrap;margin-top:8px"><select id="i-copy-to" class="inp" style="flex:1" aria-label="Copy to collection">${others.map(cid => `<option value="${esc(cid)}">${esc(S.collections[cid].name)}</option>`).join('')}</select><button class="btn sm" id="i-copy">${ic('copy', 'sm')}Copy to</button></div>` : ''}
+      ${c.custom ? '' : `<p class="small muted" style="margin:8px 0 0">Card data: ${c.src === 'tcgdex' ? 'TCGdex' : 'Pokémon TCG API'} · <span class="mono">${esc(c.id)}</span> · <button type="button" class="btn sm ghost" data-tdcopy="${esc(id)}">TCGdex data</button></p>`}`)}`;
+  $('#i-cmurl')?.addEventListener('change', e => {
+    const raw = e.target.value.trim(), u = cleanCmUrl(raw);
+    if (raw && !u) { e.target.setAttribute('aria-invalid', 'true'); toast('Paste a Cardmarket product address, starting https://www.cardmarket.com/', 'warn'); return; }
+    if (u) c.cmUrl = u; else delete c.cmUrl; save(); toast(u ? 'Cardmarket link corrected' : 'Back to the automatic Cardmarket link', 'success'); renderView(); openInfo(entryId);
+  });
   $('#i-toggle').innerHTML = col.owned[entryId] ? 'Mark as needed' : `${ic('check', 'sm')}Mark as owned`;
   $('#i-target')?.addEventListener('change', e => {
     const raw = e.target.value.trim(), v = parseFloat(raw.replace(/[£,\s]/g, ''));
@@ -1357,10 +1445,23 @@ $('#i-remove').addEventListener('click', () => {
   $('#dlg-info').close(); save(); render(); undoable(`Removed ${S.cards[id]?.name || 'card'}`, snap);
 });
 
+document.addEventListener('toggle', e => { const k = e.target.dataset?.fold; if (!k || !e.target.isConnected) return; e.target.open ? UI.infoFolds?.add(k) : UI.infoFolds?.delete(k); }, true);
+/* Top of the card details: one price, where it came from, and the way to fix it. The full tables are under Price details. */
+function priceHeroHtml(c, v, pi) {
+  const pr = c.price || {}, tv = pr.tcp && (pr.tcp.vars?.[v] || (v === 'normal' ? pr.tcp.value : null)), ur = fxRate('USD'), cm = cardmarketUrl(c), twin = cmTwin(c), man = pi?.status === 'manual';
+  const when = d => { const t = Date.parse(d); return t ? new Date(t).toLocaleDateString('en-GB', { day:'numeric', month:'short' }) : ''; };
+  const mk = man && !isPattern(v) ? priceOf({ ...c, pp:null }, v) : null;
+  return `<div class="hero-price">${pi ? `<span class="big">${priceDot(pi)}${fmtPrice(pi)}${trendTag(pi)}</span>
+      <span class="small muted">${esc(VARIANTS[v])} · ${man ? `your value, set ${esc(when(pi.date))}${mk ? ` (feed says ${fmtPrice(mk)})` : ''}` : `${pi.src.startsWith('TCGplayer') ? 'TCGplayer' : 'Cardmarket'} ${esc(pi.metric)}${pi.date ? `, ${esc(when(pi.date))}` : ''}${pi.status === 'stale' ? ' · <b class="down">old price</b>' : pi.status === 'fallback' ? ' · <b>stand-in figure</b>' : ''}`}</span>`
+      : '<span class="big muted">No price</span>'}
+    ${tv > 0 && !(pi?.src || '').startsWith('TCGplayer') ? `<span class="small muted">TCGplayer (US) ${NATIVE.USD.format(tv)}${ur ? ` ≈ ${GBP.format(tv * ur)}` : ''}</span>` : ''}</div>
+    ${twin && !man ? `<p class="small warn-note" style="margin:6px 0 0">TCGdex gives this card the same Cardmarket page as ${esc(twin.name)} ${esc(twin.number)}, so this may be that card's price.</p>` : ''}
+    <div class="hero-links">${cm ? `<a class="btn sm" href="${esc(cm)}" target="_blank" rel="noopener noreferrer">Cardmarket</a>` : ''}${c.custom || c.lang ? '' : `<a class="btn sm" href="${esc(tcgplayerUrl(c, v))}" target="_blank" rel="noopener noreferrer">TCGplayer</a>`}<button type="button" class="btn sm ghost" data-act="fix-price">${man ? 'Edit price' : pi ? 'Price wrong?' : 'Set a price'}</button></div>`;
+}
 function priceBoxHtml(c, variant) {
   if (c.custom) return '';
-  if (isPattern(variant)) return `<div class="pricebox">${patternValueHtml(c.id, variant)}</div>`;
-  const pi = priceOf(c, variant), pr = c.price || {};
+  if (isPattern(variant)) return `<div class="pricebox"><span class="muted">Pattern prices come from their own Cardmarket and TCGplayer products. See Correct the price for both figures.</span><button class="btn sm" data-act="refresh-one" style="justify-self:start">${ic('refresh', 'sm')}Refresh this price</button></div>`;
+  const pi = priceOf({ ...c, pp:null }, variant), pr = c.price || {};   // the feed's own figures, even when you've corrected the price
   if (!pi) return `<div class="pricebox"><span class="muted">No price in the API for this card.</span><button class="btn sm" data-act="refresh-one" style="justify-self:start">${ic('refresh', 'sm')}Check again</button></div>`;
   const r = fxRate('EUR'), eur = v => `${NATIVE.EUR.format(v)}${r ? `<span class="gbp">≈ ${GBP.format(v * r)}</span>` : ''}`;
   const short = d => { const t = Date.parse(d); return t ? new Date(t).toLocaleDateString('en-GB', { day:'numeric', month:'short', ...(new Date(t).getFullYear() !== new Date().getFullYear() ? { year:'2-digit' } : {}) }) : '?'; };
@@ -2266,7 +2367,7 @@ function completeHtml(col) {
       ${budget > 0 ? (fit.size ? `<p class="shop-fit" role="status"><b>${fit.size} of ${priced.length}</b> card${priced.length === 1 ? '' : 's'} for ≈ ${GBP.format(spent)}${withShip ? ` <span class="muted">(${GBP.format(cardsIn)} cards + ${GBP.format(post)} postage)</span>` : ''}${o.mode === 'value' ? ', best value first' : o.mode === 'worth' ? ', most card value' : ', cheapest first'} — highlighted below.</p>`
         : `<p class="shop-fit" role="status">Nothing fits${withShip && M.post(1) >= budget ? `: postage alone is ≈ ${GBP.format(M.post(1))}` : ''}.</p>`) : ''}
       ${better ? `<p class="small shop-alt" style="margin:2px 0 0">Postage is ${Math.round(post / spent * 100)}% of this basket. <b>Most card value</b> gets ≈ ${GBP.format(better.cardsIn)} of cards (${better.fit.size}) for the same budget. <button type="button" class="btn sm" data-act="shop-worth">Switch</button></p>` : ''}
-      ${M.n ? '' : `<p class="small warn-note" style="margin:6px 0 0">Not checked against Cardmarket yet. Real baskets usually cost more than the guide (UK sellers, minimum prices, postage), so a budget at guide prices overfills. Send a list, then record the Wizard's quote below.</p>`}
+      ${M.n ? '' : `<p class="small warn-note" style="margin:6px 0 0">These are guide prices; real baskets cost more. Send a list, then record the Wizard's quote below to match Cardmarket.</p>`}
       <div class="row" style="margin-top:8px"><button type="button" class="btn primary" data-act="cm-send"${priced.length ? '' : ' disabled'}>${ic('share', 'sm')}Send ${budget > 0 && fit.size ? fit.size : 'all'} to Cardmarket</button>
         <button type="button" class="btn" data-act="copy-buylist"${priced.length ? '' : ' disabled'}>${ic('copy', 'sm')}Copy list</button></div>
     </div>
@@ -2709,6 +2810,7 @@ function sanitizeCard(k, c) {
   if (typeof c.fp === 'string' && c.fp.length <= 400) { out.fp = c.fp; if (c.fpParts && typeof c.fpParts === 'object') out.fpParts = Object.fromEntries(['types', 'hp', 'abil', 'atk', 'art'].map(k => [k, str(c.fpParts[k], 200)])); }
   if (/^\d{1,3}$/.test(c.level || '')) out.level = c.level; if (c.lvChecked) out.lvChecked = true;
   if (Number.isInteger(c.cmId) && c.cmId > 0 && c.cmId < 1e9) out.cmId = c.cmId;
+  if (c.cmUrl && cleanCmUrl(c.cmUrl)) out.cmUrl = cleanCmUrl(c.cmUrl);
   if (Number.isInteger(c.tcpId) && c.tcpId > 0 && c.tcpId < 1e9) out.tcpId = c.tcpId;
   if (Number.isInteger(c.set_total) && c.set_total > 0 && c.set_total < 2000) out.set_total = c.set_total;
   if (Array.isArray(c.variants)) out.variants = c.variants.filter(v => V_ALL.includes(v));
@@ -2720,7 +2822,7 @@ function sanitizeCard(k, c) {
     if (Object.keys(px).length) out.patPx = px; }
   if (typeof c.patSwap === 'boolean') out.patSwap = c.patSwap;
   if (+c.tdParse > 0 && +c.tdParse < 100) out.tdParse = +c.tdParse;
-  if (c.pp && typeof c.pp === 'object') { const pp = {}; for (const v of PATTERNS) { const x = c.pp[v]; if (x && +x.gbp > 0 && +x.gbp < 1e6) pp[v] = { gbp:Math.round(+x.gbp * 100) / 100, at:str(x.at, 10), ...(x.usd > 0 && x.usd < 1e6 ? { usd:Math.round(+x.usd * 100) / 100 } : {}) }; } if (Object.keys(pp).length) out.pp = pp; }
+  if (c.pp && typeof c.pp === 'object') { const pp = {}; for (const v of V_ALL) { const x = c.pp[v]; if (x && +x.gbp > 0 && +x.gbp < 1e6) pp[v] = { gbp:Math.round(+x.gbp * 100) / 100, at:str(x.at, 10), ...(x.usd > 0 && x.usd < 1e6 ? { usd:Math.round(+x.usd * 100) / 100 } : {}) }; } if (Object.keys(pp).length) out.pp = pp; }
   if (Array.isArray(c.vHide)) out.vHide = c.vHide.filter(v => V_ALL.includes(v));
   if (c.vEv && typeof c.vEv === 'object') { out.vEv = {}; const OK = ['TCGdex', 'TCGplayer', 'Cardmarket', 'Pokémon TCG API'];
     for (const v of V_ALL) if (Array.isArray(c.vEv[v])) { const s = c.vEv[v].filter(x => OK.includes(x)); if (s.length) out.vEv[v] = s; } }
@@ -3162,15 +3264,18 @@ async function openShare(token) {
 function renderShare(data) {
   document.body.classList.add('sharing');
   ['.appbar', '#main', '.bottom-nav'].forEach(sel => $(sel).classList.add('hidden'));
-  const colSets = S.order.map(cid => [S.collections[cid], new Set(S.collections[cid].cardIds)]);
-  const mine = id => { let have = 0, spare = 0, need = false;
-    for (const [col, ids] of colSets) { const c = S.cards[id];
-      if (!ids.has(id) || !c) continue;
-      const q = totalQty(col, id); have += q; spare += spareCount(col, c); if (!q) need = true; }
-    return { have, spare, need }; };
+  initVendorState(); S.order.forEach(cid => syncOwned(S.collections[cid]));
+  const wants = data.kind === 'want', hasCols = S.order.length > 0;
+  const mine = data.items.map(i => { if (i.id.startsWith('custom-')) return {};
+    if (wants) { const g = shareGive(i); return { ok:!!g, tag:g ? (g.lot ? `In your stock ×${g.n}` : `You have ${g.n} spare`) : '' }; }
+    const h = S.cards[i.id] ? holdingsOf(i.id) : null, need = S.collections[h ? autoDest(i.id, i.variant || primaryVariant(S.cards[i.id])) : ''];
+    return { ok:hasCols && !i.unresolved, need:!!need, tag:need ? `You need this · ${need.name}` : h?.own.length ? 'You own this' : '' }; });
+  const hits = mine.map((m, k) => (wants ? m.ok : m.need) ? k : -1).filter(k => k >= 0);
+  if (!data.pending && UI.sharePickFor !== data) { UI.sharePickFor = data; UI.sharePick = new Set(hits); UI.shareAll = !hits.length; }   // start with the useful cards ticked, and only them showing
+  const pick = data.pending ? new Set() : UI.sharePick, all = data.pending || UI.shareAll, act = hasCols && !data.pending && mine.some(m => m.ok);
   const title = data.kind === 'want' ? 'Want list' : data.kind === 'trade' ? 'Trade list' : data.kind === 'sale' ? 'Cards for sale' : 'Card list';
   const total = data.items.reduce((n, i) => n + (i.gbp || 0) * i.n, 0), priced = data.items.some(i => i.gbp != null);
-  const groups = new Map(); data.items.forEach(i => { if (!groups.has(i.set_id)) groups.set(i.set_id, []); groups.get(i.set_id).push(i); });
+  const groups = new Map(); data.items.forEach((i, k) => { i.k = k; if (!groups.has(i.set_id)) groups.set(i.set_id, []); groups.get(i.set_id).push(i); });
   const label = i => (i.name || `${i.set_id} ${i.number}`) + (i.variant && i.variant !== 'normal' ? ` (${VARIANTS[i.variant]})` : '') + (i.lang && i.lang !== 'en' ? ` · ${LANGS[i.lang]}` : '');
   UI.shareText = `${data.name} — ${title}${data.date ? ` (${data.date})` : ''}\n` + [...groups.values()].map(g => `\n${g[0].set_name}\n` + g.map(i => `  ${i.n > 1 ? i.n + '× ' : ''}${i.number.padEnd(7)} ${label(i)}${i.gbp != null ? ' · ' + GBP.format(i.gbp) : ''}`).join('\n')).join('\n') + '\n';
   $('#share-view').innerHTML = `
@@ -3178,19 +3283,27 @@ function renderShare(data) {
       <h2>${esc(data.name)} — ${title}</h2>
       <span class="muted">${data.items.length} card${data.items.length === 1 ? '' : 's'}${data.date ? ` · shared ${esc(data.date)}` : ''}${priced ? ` · approx. <b class="price">${GBP.format(total)}</b> at the sender's prices` : ''}</span>
       ${data.pending ? `<p class="small muted" role="status" style="margin:6px 0 0">Loading card names and pictures…</p>` : data.items.some(i => i.unresolved) ? `<p class="small muted" role="status" style="margin:6px 0 0">${data.items.filter(i => i.unresolved).length} card(s) couldn't be looked up (offline, or not in the card databases yet), so only their set and number are shown.</p>` : ''}
-      <div class="row" style="margin-top:8px"><button class="btn" data-act="copy-share">${ic('copy', 'sm')}Copy as text</button><button class="btn primary" data-act="close-share">${S.order.length ? 'Open my collection' : 'Start my own collection'}</button></div>
-      ${S.order.length ? `<p class="small muted" style="margin:6px 0 0">Highlights compare this list with the collections saved in your browser.</p>` : ''}
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-act="copy-share">${ic('copy', 'sm')}Copy as text</button><button class="btn sm${act ? '' : ' primary'}" data-act="close-share">${hasCols ? 'Back to my collection' : 'Start my own collection'}</button></div>
     </div>
-    ${[...groups.values()].map(g => `<section class="share-set"><h3>${esc(g[0].set_name)}</h3>${g.map(i => { const m = mine(i.id), img = shareImgUrl(i);
-      const note = data.kind === 'want' ? (m.spare ? `You have ${m.spare} spare` : m.have ? 'You own this' : '') : (m.need || (data.kind === 'sale' && !m.have && S.order.length) ? (m.need ? 'You need this' : '') : '');
-      return `<div class="share-row">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<span class="ph"></span>'}
-        <div><b>${esc(label(i))}</b><div class="small muted">${esc(i.number)} · ${esc(i.set_name)}${i.rarity ? ' · ' + esc(i.rarity) : ''}</div>${note ? `<div class="mine">${ic('check', 'sm')} ${note}</div>` : ''}</div>
-        <div style="text-align:right">${i.n > 1 ? `<div class="small">×${i.n}</div>` : ''}${i.gbp != null ? `<div class="price">${GBP.format(i.gbp)}</div>` : ''}</div></div>`; }).join('')}</section>`).join('')}
-    <p class="small muted">Prices are what the sender's app showed on ${esc(data.date || 'the day they shared')} (Cardmarket/TCGplayer via the Pokémon TCG API, in GBP). Fan-made tool, not affiliated with The Pokémon Company.</p>`;
+    ${act ? `<div class="tabs share-tabs" role="tablist" aria-label="Cards shown"><button role="tab" data-act="share-filter" data-all="0" aria-selected="${!all}"${hits.length ? '' : ' disabled'}>${wants ? 'You can offer' : 'You need'} <span class="cnt">${hits.length}</span></button><button role="tab" data-act="share-filter" data-all="1" aria-selected="${all}">All cards <span class="cnt">${data.items.length}</span></button></div>` : ''}
+    ${[...groups.values()].map(g => { const show = g.filter(i => all || hits.includes(i.k)); return !show.length ? '' : `<section class="share-set"><h3>${esc(g[0].set_name)}</h3>${show.map(i => { const m = mine[i.k], img = shareImgUrl(i), box = act && m.ok;
+      return `<${box ? 'label' : 'div'} class="share-row${act ? ' pickable' : ''}">${act ? (box ? `<input type="checkbox" data-sharepick="${i.k}"${pick.has(i.k) ? ' checked' : ''} aria-label="${esc(label(i))}">` : '<span></span>') : ''}${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<span class="ph"></span>'}
+        <div><b>${esc(label(i))}</b><div class="small muted">${esc(i.number)} · ${esc(i.set_name)}${i.rarity ? ' · ' + esc(i.rarity) : ''}</div>${m.tag ? `<span class="htags"><span class="htag ${wants ? 'stock' : m.need ? 'need' : 'own'}">${esc(m.tag)}</span></span>` : ''}</div>
+        <div style="text-align:right">${i.n > 1 ? `<div class="small">×${i.n}</div>` : ''}${i.gbp != null ? `<div class="price">${GBP.format(i.gbp)}</div>` : ''}</div></${box ? 'label' : 'div'}>`; }).join('')}</section>`; }).join('')}
+    <p class="small muted">Prices are what the sender's app showed on ${esc(data.date || 'the day they shared')} (in GBP). Fan-made tool, not affiliated with The Pokémon Company.</p>
+    ${act ? '<div class="share-bar" id="share-bar"></div>' : ''}`;
+  if (act) shareBar();
   $('#share-view').classList.remove('hidden');
   if (data.pending || !data.scrolled) { window.scrollTo({ top:0 }); data.scrolled = true; }
 }
+function shareBar() {
+  const d = UI.share, el = $('#share-bar'); if (!d || !el) return;
+  const p = d.items.filter(i => UI.sharePick.has(i.k)), n = p.length, sum = p.reduce((s, i) => s + (i.gbp || 0), 0);
+  el.innerHTML = `<span class="small"><b>${n} ticked</b>${sum ? `<br><span class="muted">≈ ${GBP.format(sum)}</span>` : ''}</span><span class="row" style="flex-wrap:nowrap">${d.kind === 'sale' ? `<button class="btn" data-act="share-use" data-to="buy"${n ? '' : ' disabled'}>Buy</button>` : ''}<button class="btn primary" data-act="share-use" data-to="trade"${n ? '' : ' disabled'}>${ic('swap', 'sm')}${d.kind === 'want' ? 'Offer in a trade' : 'Start a trade'}</button></span>`;
+}
+document.addEventListener('change', e => { const k = e.target.dataset?.sharepick; if (k == null || !UI.sharePick) return; e.target.checked ? UI.sharePick.add(+k) : UI.sharePick.delete(+k); shareBar(); });
 function closeShare() {
+  document.body.classList.remove('sharing');
   UI.share = null; history.replaceState(null, '', location.pathname);
   $('#share-view').classList.add('hidden'); $('#share-view').innerHTML = '';
   ['.appbar', '#main', '.bottom-nav'].forEach(sel => $(sel).classList.remove('hidden'));
@@ -3448,6 +3561,7 @@ function toast(msg, type = 'info', action) {
    ========================================================================== */
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act],[data-view],[data-close],[data-vact]'); if (!t) return;
+  if (t.closest('#dlg-menu') && t.dataset.act) $('#dlg-menu').close();
   if (t.hasAttribute('data-close')) { t.closest('dialog').close(); return; }
   if (t.dataset.view) { const v = t.dataset.view; withTransition(() => { UI.view = S.settings.view = v; save(); render(); window.scrollTo({ top:0 }); }); return; }
   if (t.dataset.vact) { vendorAction(t, e); return; }
@@ -3457,7 +3571,13 @@ document.addEventListener('click', e => {
     case 'info': e.stopPropagation(); openInfo(id); break;
     case 'new-col': openColDialog('new'); break;
     case 'edit-col': openColDialog('edit'); break;
-    case 'add-cards': openAdd(); break;
+    case 'add-cards': if (UI.view === 'vendor') { initVendorState(); S.vendor.vtab = 'stock'; S.vendor.adding = true; vSave(); document.querySelector('form[data-find=add] input')?.focus(); } else openAdd(); break;
+    case 'menu': $('#dlg-menu').showModal(); break;
+    case 'goto-summary': withTransition(() => { UI.view = S.settings.view = 'sets'; setOvTab('summary'); render(); }); window.scrollTo({ top:0 }); break;
+    case 'filters': UI.filtersOpen = !UI.filtersOpen; toolbarMode(); break;
+    case 'open-link': $('#lk-in').value = ''; $('#lk-err').textContent = ''; $('#dlg-link').showModal(); break;
+    case 'flip': flipTo(+t.dataset.d); break;
+    case 'binder-mode': S.settings.binderMode = binderMode() === 'flip' ? 'scroll' : 'flip'; save(); renderView(); break;
     case 'custom-card': openCustom(); break;
     case 'export': openExport(); break;
     case 'print': openPrint(); break;
@@ -3522,6 +3642,7 @@ document.addEventListener('click', e => {
       S.jpReject[en] = (S.jpReject[en] || []).filter(x => x !== jpId); if (!S.jpReject[en].length) delete S.jpReject[en];
       save(); renderView(); toast('Restored. It will show again on the next scan.', 'success'); break; }
     case 'sort-value': e.stopPropagation(); UI.listSort = UI.listSort === 'value' ? 'binder' : 'value'; renderView(); break;
+    case 'fix-price': { const d = $('#i-body [data-fold=fix]'); if (d) { d.open = true; d.scrollIntoView({ block:'start' }); d.querySelector('[data-ppv]')?.focus({ preventScroll:true }); } break; }
     case 'refresh-one': (async () => { const eid = UI.infoId, id = cardIdOf(eid);
       try { if (S.cards[id]?.price?.td) S.cards[id].price.td.fetched = ''; await tcgdexPrices([id]); if (!S.cards[id]?.price?.td && S.cards[id]?.src !== 'tcgdex') { const [c] = await apiFetchAll(`id:"${id}"`).catch(() => []); if (c) mergeCard(c); } save(); await loadFx(); openInfo(eid); renderProgress(); toast(S.cards[id]?.price ? 'Price updated' : 'Still no price for this card', S.cards[id]?.price ? 'success' : 'warn'); }
       catch (err) { toast('Refresh failed: ' + err.message, 'error'); } })(); break;
@@ -3529,6 +3650,8 @@ document.addEventListener('click', e => {
     case 'labels': openLabels(t.dataset.src); break;
     case 'share-trade': shareStock(); break;
     case 'vexport': openVendorExport(); break;
+    case 'share-filter': UI.shareAll = t.dataset.all === '1'; renderShare(UI.share); break;
+    case 'share-use': useShared(t.dataset.to); break;
     case 'close-share': closeShare(); break;
     case 'copy-share': navigator.clipboard?.writeText(UI.shareText || '').then(() => toast('Copied to clipboard', 'success'), () => toast('Clipboard not available', 'error')); break;
     case 'bulk-own': case 'bulk-need': {
@@ -3543,6 +3666,14 @@ $('#view').addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.pocket[data-id]')) { e.preventDefault(); toggleOwned(e.target.dataset.id); }
   if (e.key === 'i' && e.target.matches('[data-id]')) openInfo(e.target.dataset.id);
 });
+/* Paste a shared link: on iPhone, links open in Safari, which can't see the home-screen app's data. */
+const shareToken = s => /#s=([A-Za-z0-9._~%-]+)/.exec(String(s || ''))?.[1] || '';
+$('#form-link').addEventListener('submit', e => {
+  e.preventDefault(); const tk = shareToken($('#lk-in').value);
+  if (!tk) { $('#lk-err').textContent = 'That doesn’t look like a PokéBinder link. Copy the whole address, including the part after #.'; return; }
+  $('#dlg-link').close(); openShare(tk);
+});
+$('#lk-paste').addEventListener('click', async () => { try { $('#lk-in').value = (await navigator.clipboard.readText()).trim(); } catch { $('#lk-err').textContent = 'Couldn’t read the clipboard. Press and hold the box and choose Paste.'; } });
 $('#col-select').addEventListener('change', e => switchCollection(e.target.value));
 let textT;
 $('#f-text').addEventListener('input', e => { clearTimeout(textT); textT = setTimeout(() => { UI.filters.text = e.target.value.trim(); renderProgress(); renderView(); }, 180); });

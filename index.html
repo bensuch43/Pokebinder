@@ -484,6 +484,53 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
   .inv-row .more .date{grid-column:1/-1}
 }
 
+/* ---- v3.12: less above the content ---- */
+.toolbar[data-mode=none] > :not(:first-child),.toolbar[data-mode=none] #layout-note,.toolbar[data-mode=overview] > :not(:first-child):not(#ov-bar),.toolbar[data-mode=summary] > :is(.strip,.filters),.toolbar[data-mode=cards] > :is(#ov-bar,.stats,.bar,.subline){display:none}
+.menu-btn{display:none}
+.strip-main{all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:baseline;min-height:40px;align-content:center}
+.strip-main:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+.strip-main b{font-size:16px;font-variant-numeric:tabular-nums} .strip-main #strip-val{text-align:right;font-variant-numeric:tabular-nums} .strip-main .bar{grid-column:1/-1}
+#f-toggle{display:none} #f-toggle.on{border-color:var(--accent)} #f-count:empty{display:none}
+.menu{display:grid;gap:2px} .menu hr{border:0;border-top:1px solid var(--line);margin:6px 0;width:100%}
+.menu button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:14px;align-items:center;min-height:52px;padding:4px 8px;border-radius:10px;font-weight:600} .menu button:hover{background:var(--surface-2)} .menu button:focus-visible{outline:2px solid var(--accent)}
+.menu small{display:block;font-weight:400;color:var(--text-2);font-size:13px}
+#ov-bar .tabs{display:flex} .toolbar[data-mode=cards] #ov-bar:empty{display:none}
+.titem.lotrow{grid-template-columns:40px minmax(0,1fr) auto auto} .lotrow .t b{white-space:normal}
+.bulk-more>summary{cursor:pointer;min-height:36px;display:flex;align-items:center;text-decoration:underline;text-underline-offset:3px} .hero-links a{text-decoration:none;color:var(--text)}
+.line-more>summary{cursor:pointer;min-height:32px;color:var(--text-2);list-style:none;padding:6px 0} .line-more>summary::-webkit-details-marker{display:none} .titem .line-more>summary b{display:inline;white-space:normal;color:var(--text);font-size:inherit} .line-more u{text-underline-offset:3px;margin-left:4px} .line-more .row{gap:6px;flex-wrap:nowrap} .line-more .inp{min-width:0}
+.lotrow .pwrap{gap:4px}
+/* card details */
+.hero-card{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:16px;align-items:start} .hero-card img{width:100%;border-radius:12px;display:block;box-shadow:var(--shadow)}
+.hero-price{display:grid;gap:2px;margin-top:8px} .hero-price .big{font-size:26px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.hero-links{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.fold{border:1px solid var(--line);border-radius:var(--r);margin:0;padding:0 12px} #i-body{gap:8px} .fold>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:14.5px} .fold-b{padding-bottom:12px} .fold .pricebox{margin-top:0;border:0;padding:0;background:transparent}
+.copy-more{grid-column:1/-1} .copy-more>summary{cursor:pointer;color:var(--text-2);min-height:32px;display:flex;align-items:center} .copy-more>summary::before{content:"▸";margin-right:6px} .copy-more[open]>summary::before{content:"▾"}
+.fixp>summary{cursor:pointer;color:var(--text-2);min-height:36px;display:flex;align-items:center;text-decoration:underline;text-underline-offset:3px}
+.dest{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px} .dest .inp{width:auto;max-width:190px;min-height:36px;font-size:14px;padding:0 28px 0 8px}
+/* shared lists */
+.share-row.pickable{grid-template-columns:24px 48px 1fr auto;cursor:pointer} .share-row input{width:22px;height:22px;accent-color:var(--accent)}
+.share-tabs{display:flex} .share-tabs button{flex:1;justify-content:center} .share-tabs button:disabled{opacity:.5}
+.share-bar{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line-2);border-radius:14px;box-shadow:var(--shadow);padding:10px 12px;z-index:5}
+/* turning pages */
+.flipbar{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:center;margin:0 auto 10px;max-width:560px} .flipbar .btn{font-size:24px;line-height:1}
+.flip{position:relative;display:grid;grid-template-columns:minmax(0,1fr);perspective:2200px;touch-action:pan-y;overflow-x:clip} .flip.two{grid-template-columns:1fr 1fr;gap:16px}
+.flip>*{grid-row:1} .flip.two>:nth-child(1){grid-column:1} .flip.two>:nth-child(2){grid-column:2} .flip:not(.two)>*{grid-column:1} .flip .under{z-index:1;pointer-events:none}
+.sheet{position:relative;z-index:2;pointer-events:none;transform-style:preserve-3d} .sheet .face{backface-visibility:hidden;-webkit-backface-visibility:hidden;height:100%} .sheet .face>.page{height:100%;box-sizing:border-box} .sheet .back{position:absolute;inset:0;transform:rotateY(180deg)}
+.flip:not(.two) .sheet{transform-origin:left center} .flip:not(.two) .fwd{animation:turn1 .42s var(--ease) both} .flip:not(.two) .rev{animation:turn1 .42s var(--ease) reverse both}
+.flip.two .fwd{transform-origin:-8px center;animation:turnF .6s var(--ease) both} .flip.two .rev{transform-origin:calc(100% + 8px) center;animation:turnR .6s var(--ease) both}
+@keyframes turn1{to{transform:rotateY(-100deg);opacity:.4}} @keyframes turnF{to{transform:rotateY(-180deg)}} @keyframes turnR{to{transform:rotateY(180deg)}}
+@media (max-width:860px){
+  .menu-btn{display:inline-flex} .actions .wide-only,.colpick .wide-only{display:none}
+  .appbar:not(.nocol) .brand{display:none} .appbar{padding-bottom:8px}
+  .appbar .colpick{order:0;flex:1 1 0} .appbar-in{flex-wrap:nowrap}
+  .toolbar{gap:8px} .toolbar>.row:first-child{display:none} #view{margin-top:12px!important}
+  .filters{grid-template-columns:repeat(6,minmax(0,1fr))} .filters .q{grid-column:span 4} #f-toggle{grid-column:span 2} .filters #f-status,.filters #f-rarity{grid-column:span 3!important} #f-toggle{display:inline-flex;padding:0 12px}
+  .filters>select,.filters>[data-act=clear-filters]{display:none;grid-column:1/-1} .filters-open .filters>select,.filters-open .filters>[data-act=clear-filters]{display:inline-flex} .filters-open .filters>select{display:block}
+  .hero-card{grid-template-columns:112px minmax(0,1fr);gap:12px}
+  .flip .page-h{margin-bottom:8px} .bulk-more[open]{flex-basis:100%}
+  .titem.lotrow{grid-template-columns:40px minmax(0,1fr) auto;row-gap:2px} .lotrow>:first-child{grid-row:1/span 2} .lotrow>.t{grid-column:2;grid-row:1} .lotrow>:nth-child(3){grid-column:2;grid-row:2;display:flex!important;gap:8px;align-items:baseline;justify-content:start} .lotrow>.btn{grid-column:3;grid-row:1/span 2;align-self:center}
+}
+
 /* ==========================================================================
    PRINT — everything on screen is hidden; #print-root is built on demand
    ========================================================================== */
@@ -543,6 +590,7 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
 <!-- SVG icon set (single stroke family, 24px grid) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14"/></symbol>
@@ -582,14 +630,15 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
     <div class="colpick" id="colpick">
       <label for="col-select" class="sr">Active collection</label>
       <select id="col-select" class="inp"></select>
-      <button class="btn icon ghost" data-act="edit-col" title="Collection settings" aria-label="Collection settings"><svg class="i"><use href="#i-pen"/></svg></button>
+      <button class="btn icon ghost wide-only" data-act="edit-col" title="Collection settings" aria-label="Collection settings"><svg class="i"><use href="#i-pen"/></svg></button>
     </div>
     <div class="actions">
       <button id="install-btn" class="btn ghost hidden" title="Install app"><svg class="i"><use href="#i-install"/></svg><span class="lbl">Install</span></button>
       <button class="btn primary" data-act="add-cards" title="Add cards" aria-label="Add cards"><svg class="i"><use href="#i-plus"/></svg><span class="lbl">Add cards</span></button>
-      <button class="btn ghost" data-act="export" title="Export, share and backup" aria-label="Export, share and backup"><svg class="i"><use href="#i-share"/></svg><span class="lbl">Export</span></button>
-      <button class="btn ghost" data-act="print" title="Print" aria-label="Print"><svg class="i"><use href="#i-printer"/></svg><span class="lbl">Print</span></button>
-      <button class="btn ghost icon" data-act="settings" title="Settings" aria-label="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
+      <button class="btn ghost icon menu-btn" data-act="menu" title="More" aria-label="More"><svg class="i"><use href="#i-dots"/></svg></button>
+      <button class="btn ghost wide-only" data-act="export" title="Export, share and backup" aria-label="Export, share and backup"><svg class="i"><use href="#i-share"/></svg><span class="lbl">Export</span></button>
+      <button class="btn ghost wide-only" data-act="print" title="Print" aria-label="Print"><svg class="i"><use href="#i-printer"/></svg><span class="lbl">Print</span></button>
+      <button class="btn ghost icon wide-only" data-act="settings" title="Settings" aria-label="Settings"><svg class="i"><use href="#i-settings"/></svg></button>
     </div>
   </div>
 </header>
@@ -605,16 +654,19 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
       </div>
       <div class="small muted" id="layout-note"></div>
     </div>
+    <div id="ov-bar"></div>
+    <div class="strip"><button type="button" class="strip-main" data-act="goto-summary" title="See the full figures"><b id="strip-text">0 / 0</b><span class="small muted" id="strip-val"></span><span class="bar"><i id="strip-bar"></i></span></button></div>
     <div class="stats" id="stats">
       <div class="stat hero"><div class="ring" id="st-ring" data-label="0%"></div><span class="k">Completion</span><span class="v" id="prog-text">0 / 0</span><span class="s" id="prog-filter"></span></div>
       <div class="stat"><span class="k">Owned value</span><span class="v" id="sv-own">—</span><span class="s" id="sv-own-s"></span></div>
       <div class="stat"><span class="k">To complete</span><span class="v" id="sv-need">—</span><span class="s" id="sv-need-s"></span></div>
-      <div class="stat"><span class="k">Gain / loss</span><span class="v" id="sv-pl">—</span><span class="s" id="sv-pl-s">Add what you paid in card details</span></div>
+      <div class="stat"><span class="k">Gain / loss</span><span class="v" id="sv-pl">—</span><span class="s" id="sv-pl-s">Add prices paid</span></div>
     </div>
     <div class="bar"><i id="prog-bar"></i></div>
     <div class="subline"><span id="prog-value"></span><button class="btn sm ghost" data-act="refresh-prices" id="prog-refresh"><svg class="i sm"><use href="#i-refresh"/></svg>Refresh prices</button></div>
     <div class="filters">
-      <div class="search q"><svg class="i"><use href="#i-search"/></svg><input id="f-text" class="inp" type="search" placeholder="Filter by name, number, set, artist…" aria-label="Filter cards" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+      <div class="search q"><svg class="i"><use href="#i-search"/></svg><input id="f-text" class="inp" type="search" placeholder="Find a card" aria-label="Filter cards" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+      <button type="button" class="btn" id="f-toggle" data-act="filters" aria-expanded="false" aria-label="Filters"><svg class="i sm"><use href="#i-sliders"/></svg>Filters<span class="cnt" id="f-count"></span></button>
       <select id="f-set" class="inp" aria-label="Set filter"></select>
       <select id="f-status" class="inp" aria-label="Status filter">
         <option value="all">All cards</option><option value="needed">Needed</option><option value="owned">Owned</option><option value="spare">Spares</option>
@@ -739,6 +791,25 @@ legend{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:upperc
   <div class="dlg-f"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Save card</button></div>
 </form></dialog>
 
+<dialog id="dlg-menu"><div class="dlg">
+  <div class="dlg-h"><h3>More</h3><button class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-b menu">
+    <button data-act="refresh-prices"><svg class="i"><use href="#i-refresh"/></svg><span>Refresh prices</span></button>
+    <button data-act="open-link"><svg class="i"><use href="#i-link"/></svg><span>Open a shared list<small>Paste a friend’s or vendor’s link to compare and trade</small></span></button>
+    <button data-act="export"><svg class="i"><use href="#i-share"/></svg><span>Share, export or back up</span></button>
+    <button data-act="print"><svg class="i"><use href="#i-printer"/></svg><span>Print</span></button>
+    <hr>
+    <button data-act="edit-col"><svg class="i"><use href="#i-pen"/></svg><span>This collection’s settings<small>Name, pockets, order, master set</small></span></button>
+    <button data-act="new-col"><svg class="i"><use href="#i-plus"/></svg><span>New collection</span></button>
+    <button data-act="settings"><svg class="i"><use href="#i-settings"/></svg><span>App settings</span></button>
+  </div></div></dialog>
+<dialog id="dlg-link"><form class="dlg" id="form-link">
+  <div class="dlg-h"><h3>Open a shared list</h3><button type="button" class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
+  <div class="dlg-b"><p class="small muted" style="margin:0 0 10px">Copy the PokéBinder link you were sent, then paste it here. You’ll see which cards you need or can offer, and can start a trade from them.</p>
+    <div class="row" style="flex-wrap:nowrap"><input id="lk-in" class="inp" aria-label="Shared link" placeholder="https://…#s=…" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="btn" id="lk-paste">Paste</button></div>
+    <p class="small down" id="lk-err" role="alert" style="margin:8px 0 0"></p></div>
+  <div class="dlg-f"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Open list</button></div>
+</form></dialog>
 <dialog id="dlg-info"><div class="dlg">
   <div class="dlg-h"><h3 id="i-title">Card</h3><button class="x" data-close aria-label="Close"><svg class="i"><use href="#i-x"/></svg></button></div>
   <div class="dlg-b" id="i-body"></div>

@@ -104,6 +104,38 @@ function holdingsOf(id) {
   h.stock = Object.values(S.stock || {}).filter(l => l.cardId === id).reduce((n, l) => n + l.q, 0);
   return h;
 }
+/* Where an incoming card goes. A collection with an empty pocket for that printing comes first; you can change it per
+   line. One copy fills the pocket, any extra copies go to stock. */
+const lineCols = id => S.order.map(cid => S.collections[cid]).filter(col => col?.cardIds?.includes(id));
+function autoDest(id, v) {
+  const c = S.cards[id]; if (!c) return '';
+  return lineCols(id).find(col => col.variantSlots ? variantsOf(c, col).includes(v) && !col.owned[`${id}|${v}`] : !col.owned[id])?.id || '';
+}
+const destOf = it => it.to === undefined ? autoDest(it.cardId, it.v) : S.collections[it.to]?.cardIds.includes(it.cardId) ? it.to : '';
+function destSelect(key, i, it) {
+  const cols = lineCols(it.cardId); if (!cols.length) return '';
+  const d = destOf(it);
+  return `<label class="dest small">Goes to <select class="inp" data-vin="${key}" data-i="${i}" aria-label="Where this card goes"><option value="">Stock</option>${cols.map(col => `<option value="${esc(col.id)}"${d === col.id ? ' selected' : ''}>${esc(col.name)}</option>`).join('')}</select>${d && it.q > 1 ? `<span class="muted">1 copy, ${it.q - 1} to stock</span>` : ''}</label>`;
+}
+/* One line of plain words for an incoming card; the selects are behind it. */
+function lineOpts(kind, i, it, selects) {
+  const k = `${kind}${i}`, d = destOf(it), sum = [VARIANTS[it.v], kind === 'buy' ? it.c : '', langOf(it) !== 'en' ? LANGS[langOf(it)] : ''].filter(Boolean).join(' · ');
+  return `<details class="line-more small" data-line="${k}"${UI.lineOpen?.has(k) ? ' open' : ''}><summary>${esc(sum)}${lineCols(it.cardId).length ? ` → <b>${esc(d ? S.collections[d].name : 'Stock')}</b>` : ''} <u>Change</u></summary><div class="row">${selects}</div>${destSelect(kind + 'to', i, it)}</details>`;
+}
+/* Put incoming copies away; returns the ledger lines (a line that went to a collection carries its id, so voiding can reverse it). */
+function receive(it, cost, src, extra) {
+  const col = S.collections[destOf(it)], lang = langOf(it), base = { cardId:it.cardId, v:it.v, c:it.c, lang, cost, ...extra }, out = [];
+  let q = it.q;
+  if (col) {
+    const r = ((col.copies ||= {})[it.cardId] ||= {})[it.v] ||= { q:0 }; r.q = (r.q || 0) + 1; q--;
+    if (it.c && !r.c) r.c = it.c; if (cost > 0 && !r.p) { r.p = cost; r.d = today(); } if (lang !== 'en' && !cardLang(it.cardId) && !r.l) r.l = lang;
+    syncOwned(col); col.updated = Date.now(); out.push({ ...base, q:1, col:col.id });
+  }
+  if (q > 0) { addToStock(it.cardId, it.v, it.c, q, cost, src, lang); out.push({ ...base, q }); }
+  return out;
+}
+const receivedMsg = lines => { const n = lines.filter(l => l.col).length, cols = [...new Set(lines.filter(l => l.col).map(l => S.collections[l.col]?.name))], st = lines.filter(l => !l.col && l.dir !== 'out').reduce((s, l) => s + l.q, 0);
+  return [n ? `${n} into ${cols.map(x => `“${x}”`).join(', ')}` : '', st ? `${st} into stock` : ''].filter(Boolean).join(', '); };
 const holdRank = id => { const h = holdingsOf(id); return h.need.length ? 0 : h.stock ? 1 : h.own.length ? 2 : 3; };
 function holdTags(id) {
   const h = holdingsOf(id), t = h.need.map(n => `<span class="htag need">Needed · ${esc(n.name)}${n.vs ? ` (${n.vs.map(x => VARIANTS[x]).join(', ')})` : ''}</span>`);
@@ -131,10 +163,13 @@ function spareMatches(ctx) {
 function spareRowsHtml(ctx) {
   const sp = spareMatches(ctx); if (!sp.length) return '';
   return `<p class="picker-h">Spares in your collections</p>${sp.map(p => { const m = mktFor(p.id, p.v, p.l), ask = rulePrice({ id:p.id, v:p.v, lang:p.l });
-    return `<div class="titem" style="grid-template-columns:40px 1fr auto auto">${thumb(p.id)}<span class="t"><b>${lotLabel({ cardId:p.id, v:p.v, lang:p.l, c:p.c })}</b><span>${cardSub(p.id)} · ${p.n} spare in “${esc(p.col.name)}”</span></span>
+    return `<div class="titem lotrow">${thumb(p.id)}<span class="t"><b>${lotLabel({ cardId:p.id, v:p.v, lang:p.l, c:p.c })}</b><span>${cardSub(p.id)} · ${p.n} spare in “${esc(p.col.name)}”</span></span>
       <span style="display:grid;justify-items:end"><b class="price">${ask != null ? GBP.format(ask) : '—'}</b><span class="small muted">mkt ${m != null ? GBP.format(m) : '—'}</span></span>
       <button class="btn sm" data-vact="spare-to" data-ctx="${ctx}" data-col="${esc(p.col.id)}" data-card="${esc(p.id)}" data-sv="${esc(p.sv)}">${ic('plus', 'sm')}${ctx === 'sell' ? 'Sell' : 'Add'}</button></div>`; }).join('')}`;
 }
+
+/* "Price wrong?" for ordinary printings: the same correction box as card details, folded away until needed. */
+const fixHtml = (id, v) => `<details class="fixp small"${manualOf(S.cards[id], v) ? ' open' : ''}><summary>${manualOf(S.cards[id], v) ? 'Price corrected by you' : 'Price wrong?'}</summary>${patternValueHtml(id, v, true)}</details>`;
 
 /* ---------- price check: one screen for "what's this worth / what would you pay" ---------- */
 function checkHtml() {
@@ -147,7 +182,7 @@ function checkHtml() {
       <div class="pc-body"><h3>${esc(cc.name)}</h3><p class="small muted">${esc(cc.set_name)} · ${esc(cc.number)}${cc.rarity ? ' · ' + esc(cc.rarity) : ''}${dl !== 'en' && !cardLang(id) ? ` · priced for ${esc(LANGS[dl])}` : ''}</p>${holdTags(id)}
         ${vs.length > 1 ? `<div class="pc-vs" role="group" aria-label="Printing">${vs.map(x => `<button type="button" class="chipbtn" data-vact="pcv" data-card="${esc(id)}" data-v="${x}" aria-pressed="${x === v}">${esc(VARIANTS[x])}</button>`).join('')}</div>` : ''}
         <dl class="pc-nums"><div><dt>Market</dt><dd class="pwrap">${mktBadge(id, v)}${m != null ? GBP.format(m) : '—'}</dd></div><div><dt>You sell at</dt><dd>${sell != null ? GBP.format(sell) : '—'}</dd></div><div><dt>You'd pay</dt><dd>${offer != null ? GBP.format(offer) : '—'}</dd></div><div><dt>In stock</dt><dd>${have || '0'}</dd></div></dl>
-        ${isPattern(v) && S.cards[id] ? patternValueHtml(id, v, true) : ''}
+        ${!S.cards[id] ? '' : isPattern(v) ? patternValueHtml(id, v, true) : fixHtml(id, v)}
         <div class="pc-act">
           <button class="btn primary" data-vact="pc-sell" data-card="${esc(id)}" data-v="${v}"${have ? '' : ' disabled'}>${ic('plus', 'sm')}Sell</button>
           <button class="btn" data-vact="pc-buy" data-card="${esc(id)}" data-v="${v}">${ic('plus', 'sm')}Buy</button>
@@ -258,10 +293,11 @@ function voidTxn(id, snap) {
   for (const l of t.lines) {
     const back = t.t === 'sale' || (t.t === 'trade' && l.dir === 'out');
     if (back) addToStock(l.cardId, l.v, l.c, l.q, l.cost ?? null, 'void', langOf(l));
+    else if (l.col) { const col = S.collections[l.col], r = col?.copies?.[l.cardId]?.[l.v], n = Math.min(r?.q || 0, l.q); if (n) { r.q -= n; syncOwned(col); col.updated = Date.now(); } short += l.q - n; }
     else { const lot = findLot(l.cardId, l.v || 'normal', l.c || '', langOf(l)); const n = lot ? takeFromStock(lot.id, l.q) : 0; short += l.q - n; }
   }
   t.void = true; t.voidAt = new Date().toISOString(); save(); renderVendor();
-  const msg = `${t.t === 'sale' ? 'Sale' : t.t === 'buy' ? 'Purchase' : 'Trade'} voided — stock put back${short ? ` (${short} card${short === 1 ? '' : 's'} already gone from stock)` : ''}`;
+  const msg = `${t.t === 'sale' ? 'Sale' : t.t === 'buy' ? 'Purchase' : 'Trade'} voided — stock put back${short ? ` (${short} card${short === 1 ? '' : 's'} already gone)` : ''}`;
   if (snap) { undoable(msg, snap); return; }
   toast(msg, short ? 'warn' : 'success');
 }
@@ -271,21 +307,12 @@ function voidTxn(id, snap) {
    ========================================================================== */
 function renderVendor() { $('#view').innerHTML = vendorHtml(); }
 function vendorHtml() {
-  const V = S.vendor, lots = Object.values(S.stock);
-  const copies = lots.reduce((n, l) => n + l.q, 0), mkt = lots.reduce((n, l) => n + (lotMarket(l) || 0) * l.q, 0);
-  const cost = lots.reduce((n, l) => n + (l.cost || 0) * l.q, 0), ask = lots.reduce((n, l) => n + (lotAsk(l) || 0) * l.q, 0);
-  const T = ledgerTotals(ledgerIn('today'));
-  const tabs = Object.entries(VTABS).map(([k, n]) => `<button role="tab" data-vact="tab" data-tab="${k}" aria-selected="${V.vtab === k}">${n}${k === 'sell' && V.basket.length ? ` (${V.basket.reduce((a, b) => a + b.q, 0)})` : k === 'buy' && V.buy.length ? ` (${V.buy.length})` : ''}</button>`).join('');
+  const V = S.vendor;
+  const tabs = Object.entries(VTABS).map(([k, n]) => `<button role="tab" data-vact="tab" data-tab="${k}" aria-selected="${V.vtab === k}">${n}${(n2 => n2 ? ` <span class="cnt">${n2}</span>` : '')(k === 'sell' ? V.basket.reduce((a, b) => a + b.q, 0) : k === 'buy' ? V.buy.length : k === 'trade' ? V.give.length + V.get.length : 0)}</button>`).join('');
   const body = { check:checkHtml, stock:stockHtml, sell:sellHtml, buy:buyHtml, trade:vtradeHtml, ledger:ledgerHtml }[V.vtab] || stockHtml;
   return `<div class="ov">
-    <div class="stats">
-      <div class="stat hero"><div class="ring" style="--p:0" data-label="${copies}"></div><span class="k">Stock for sale</span><span class="v">${lots.length} card${lots.length === 1 ? '' : 's'}</span><span class="s">${copies} cop${copies === 1 ? 'y' : 'ies'} · asking ${GBP.format(ask)}</span></div>
-      <div class="stat"><span class="k">Stock value</span><span class="v">${GBP.format(mkt)}</span><span class="s">cost ${GBP.format(cost)}</span></div>
-      <div class="stat"><span class="k">Today's takings</span><span class="v">${GBP.format(T.sales)}</span><span class="s">${T.salesN} sale${T.salesN === 1 ? '' : 's'} · cash ${GBP.format(T.by.cash)}</span></div>
-      <div class="stat"><span class="k">Today's profit</span><span class="v ${T.profit >= 0 ? 'up' : 'down'}">${T.salesN ? (T.profit >= 0 ? '+' : '−') + GBP.format(Math.abs(T.profit)) : '—'}</span><span class="s">bought ${GBP.format(T.bought)}${T.unknownCost ? ` · ${T.unknownCost} no cost` : ''}</span></div>
-    </div>
-    <div class="row" style="justify-content:space-between"><div class="tabs" role="tablist" aria-label="Vendor">${tabs}</div>
-      <span class="small muted">${navigator.onLine === false ? 'Offline — using saved prices' : 'Online — prices refresh as you add cards'}</span></div>
+    <div class="tabs ovtabs" role="tablist" aria-label="Vendor">${tabs}</div>
+    ${navigator.onLine === false ? '<p class="small warn-note" style="margin:0">Offline: using saved prices.</p>' : ''}
     ${body()}</div>`;
 }
 function finderHtml(ctx, placeholder) {
@@ -305,25 +332,28 @@ function filteredLots(ctx) {
 function lotRows(ctx, lots) {
   if (!lots.length) return `<p class="small muted" style="margin:8px 0">${Object.keys(S.stock).length ? (ctx === 'stock' ? 'Nothing in stock matches that search.' : 'Not in stock.') : 'No stock yet. Add cards, buy from a customer, or move spares in from a collection.'}</p>`;
   return lots.slice(0, 300).map(l => { const ask = lotAsk(l), m = lotMarket(l);
-    return `<div class="titem" style="grid-template-columns:40px 1fr auto auto">${thumb(l.cardId)}
+    return `<div class="titem lotrow">${thumb(l.cardId)}
       <button class="t" style="background:none;border:0;padding:0;text-align:left" data-vact="${ctx === 'stock' ? 'lot' : ctx === 'sell' ? 'basket-add' : 'give-add'}" data-lot="${l.id}"><b>${lotLabel(l)}</b><span>${cardSub(l.cardId)} · ×${l.q}${l.cost != null ? ` · cost ${GBP.format(l.cost)}` : ''}</span></button>
       <span style="display:grid;justify-items:end"><b class="price">${ask != null ? GBP.format(ask) : '—'}</b><span class="small muted pwrap">${mktBadge(l.cardId, l.v)}mkt ${m != null ? GBP.format(m) : '—'}</span></span>
       ${ctx === 'stock' ? `<button class="btn sm" data-vact="basket-add" data-lot="${l.id}" aria-label="Sell">${ic('plus', 'sm')}Sell</button>` : `<button class="btn sm" data-vact="${ctx === 'sell' ? 'basket-add' : 'give-add'}" data-lot="${l.id}">${ic('plus', 'sm')}Add</button>`}</div>`; }).join('');
 }
 function stockHtml() {
-  const V = S.vendor, col = active();
+  const V = S.vendor, col = active(), lots = Object.values(S.stock);
+  const copies = lots.reduce((n, l) => n + l.q, 0), mkt = lots.reduce((n, l) => n + (lotMarket(l) || 0) * l.q, 0);
+  const cost = lots.reduce((n, l) => n + (l.cost || 0) * l.q, 0), ask = lots.reduce((n, l) => n + (lotAsk(l) || 0) * l.q, 0);
+  const T = ledgerTotals(ledgerIn('today'));
   const spares = col ? col.cardIds.reduce((n, id) => n + (S.cards[id] ? spareCount(col, S.cards[id]) : 0), 0) : 0;
   return `<section class="panel">
-    <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h2>Stock for sale</h2><p class="muted small" style="margin:0">Separate from your binders. Tap a card to edit quantity, condition, cost or asking price.</p></div>
+    <h2>Stock for sale</h2><p class="muted small" style="margin:2px 0 10px">${lots.length ? `${copies} cop${copies === 1 ? 'y' : 'ies'} · asking <b class="price">${GBP.format(ask)}</b> · market ${GBP.format(mkt)} · cost ${GBP.format(cost)}${T.salesN ? `<br>Today: ${T.salesN} sale${T.salesN === 1 ? '' : 's'}, ${GBP.format(T.sales)} taken` : ''}` : 'Cards you’re selling, kept separate from your binders.'}</p>
       <div class="row">
-        <button class="btn sm primary" data-vact="toggle-add">${ic('plus', 'sm')}Add stock</button>
-        ${spares ? `<button class="btn sm" data-vact="move-spares">${ic('layers', 'sm')}Move ${spares} spare${spares === 1 ? '' : 's'} from “${esc(col.name)}”</button>` : ''}
-        <button class="btn sm" data-vact="stock-refresh"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('refresh', 'sm')}Refresh prices</button>
+        <button class="btn sm primary" data-vact="toggle-add" aria-expanded="${!!V.adding}">${ic(V.adding ? 'x' : 'plus', 'sm')}${V.adding ? 'Close' : 'Add stock'}</button>
+        <button class="btn sm" data-vact="stock-refresh"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('refresh', 'sm')}Refresh prices</button></div>
+      <details class="shop-opts small" style="margin:10px 0 0" data-stockmore${UI.stockMore ? ' open' : ''}><summary><span><b>More</b> · ${spares ? `move ${spares} spare${spares === 1 ? '' : 's'}, ` : ''}stickers, share, export</span></summary><div class="row">
+        ${spares ? `<button class="btn sm" data-vact="move-spares">${ic('layers', 'sm')}Move ${spares} spare${spares === 1 ? '' : 's'} here</button>` : ''}
         <button class="btn sm" data-act="labels">${ic('sticker', 'sm')}Price stickers</button>
         <button class="btn sm" data-act="share-trade"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('share', 'sm')}Share</button>
         <button class="btn sm" data-act="vexport"${Object.keys(S.stock).length ? '' : ' disabled'}>${ic('download', 'sm')}Export…</button>
-        <button class="btn sm ghost" data-act="vclear">Clear vendor data…</button>
-      </div></div>
+        <button class="btn sm ghost" data-act="vclear">Clear vendor data…</button></div></details>
     ${V.adding ? `<div style="margin-top:12px;padding:12px;border:1px dashed var(--line-2);border-radius:var(--r)"><b class="small">Add cards to stock</b> <span class="small muted">— search by name or printed code, then set quantity, condition and cost.</span><div style="margin-top:8px">${finderHtml('add', 'Card name or code, e.g. PBL 42')}</div></div>` : ''}
     ${langPanelHtml()}
     ${attentionHtml()}
@@ -382,10 +412,9 @@ function buyHtml() {
     <section class="panel"><h2>Offer</h2>
       ${L.length ? `<div class="tlist">${L.map((b, i) => { const c = S.cards[b.cardId] || {}, off = buyOffer(b.cardId, b.v, langOf(b)), m = mktFor(b.cardId, b.v, langOf(b));
         return `<div class="titem line">${thumb(b.cardId)}<div class="t"><b>${esc(c.name)}</b><span class="pwrap">${cardSub(b.cardId)} · ${mktBadge(b.cardId, b.v)}mkt ${m != null ? GBP.format(m) : '—'} ${priceAge(b.cardId)}</span>${holdTags(b.cardId)}
-            <div class="row" style="margin-top:6px;gap:6px;flex-wrap:nowrap">
-              <select class="inp" data-vin="buyv" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px" aria-label="Printing">${vendorVariants(c).map(v => `<option value="${v}"${v === b.v ? ' selected' : ''}>${VARIANTS[v]}</option>`).join('')}</select>
+            ${lineOpts('buy', i, b, `<select class="inp" data-vin="buyv" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px" aria-label="Printing">${vendorVariants(c).map(v => `<option value="${v}"${v === b.v ? ' selected' : ''}>${VARIANTS[v]}</option>`).join('')}</select>
               <select class="inp" data-vin="buyc" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px;width:auto" aria-label="Condition">${CONDITIONS.map(k => `<option${k === b.c ? ' selected' : ''}>${k}</option>`).join('')}</select>
-              ${langSelect('buyl', i, langOf(b))}</div>${isPattern(b.v) ? patternValueHtml(b.cardId, b.v, true) : ''}</div>
+              ${langSelect('buyl', i, langOf(b))}`)}${isPattern(b.v) ? patternValueHtml(b.cardId, b.v, true) : ''}</div>
           <div style="display:grid;justify-items:end;gap:4px"><div class="stepper"><button type="button" data-vact="yq" data-i="${i}" data-d="-1" aria-label="One fewer">${ic('minus', 'sm')}</button><output>${b.q}</output><button type="button" data-vact="yq" data-i="${i}" data-d="1" aria-label="One more">${ic('plus', 'sm')}</button></div>
             <input class="inp mono" data-vin="bu" data-i="${i}" inputmode="decimal" value="${b.unit != null ? b.unit.toFixed(2) : ''}" placeholder="${off != null ? off.toFixed(2) : '£ each'}" style="width:84px;min-height:36px;font-size:15px" aria-label="Offer each">
             <button class="btn sm ghost icon" data-vact="yrm" data-i="${i}" aria-label="Remove">${ic('x', 'sm')}</button></div></div>`; }).join('')}</div>
@@ -402,14 +431,15 @@ function vtradeHtml() {
   const rv = V.get.reduce((n, g) => n + (mktFor(g.cardId, g.v, langOf(g)) || 0) * g.q, 0), diff = rv - gv;
   const line = (side, it, i) => { const isGive = side === 'give', l = isGive ? S.stock[it.lotId] : null, id = isGive ? l?.cardId : it.cardId; if (!id) return '';
     const val = isGive ? lotMarket(l) : mktFor(id, it.v, langOf(it));
-    return `<div class="titem line">${thumb(id)}<div class="t"><b>${isGive ? lotLabel(l) : esc(S.cards[id]?.name)}</b><span>${cardSub(id)}${isGive ? ` · ${l.q} in stock` : ` · ${esc(VARIANTS[it.v])}`}</span>${isGive ? '' : `<div class="row" style="margin-top:6px;gap:6px;flex-wrap:nowrap"><select class="inp" data-vin="getv" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px" aria-label="Printing">${vendorVariants(S.cards[id] || {}).map(x => `<option value="${x}"${x === it.v ? ' selected' : ''}>${VARIANTS[x]}</option>`).join('')}</select>${langSelect('getl', i, langOf(it))}</div>${isPattern(it.v) ? patternValueHtml(id, it.v, true) : ''}`}</div>
+    return `<div class="titem line">${thumb(id)}<div class="t"><b>${isGive ? lotLabel(l) : esc(S.cards[id]?.name)}</b><span>${cardSub(id)}${isGive ? ` · ${l.q} in stock` : ''}</span>${isGive ? '' : `${lineOpts('get', i, it, `<select class="inp" data-vin="getv" data-i="${i}" style="min-height:34px;font-size:13px;padding:0 26px 0 8px" aria-label="Printing">${vendorVariants(S.cards[id] || {}).map(x => `<option value="${x}"${x === it.v ? ' selected' : ''}>${VARIANTS[x]}</option>`).join('')}</select>${langSelect('getl', i, langOf(it))}`)}${isPattern(it.v) ? patternValueHtml(id, it.v, true) : ''}`}</div>
       <div class="stepper"><button type="button" data-vact="tq" data-side="${side}" data-i="${i}" data-d="-1" aria-label="One fewer">${ic('minus', 'sm')}</button><output>${it.q}</output><button type="button" data-vact="tq" data-side="${side}" data-i="${i}" data-d="1" aria-label="One more">${ic('plus', 'sm')}</button></div>
       <div style="display:grid;justify-items:end;gap:2px"><span class="price">${val != null ? GBP.format(val * it.q) : '—'}</span><button class="btn sm ghost icon" data-vact="trm" data-side="${side}" data-i="${i}" aria-label="Remove">${ic('x', 'sm')}</button></div></div>`; };
-  return `<section class="panel"><h2>Trade</h2><p class="muted">Swap cards from your stock for a customer's cards, compared at current ${(S.settings.priceSource || CONFIG.priceSource) === 'tcgplayer' ? 'TCGplayer' : 'Cardmarket'} prices in GBP. Applying it updates your stock and logs the trade.</p>
+  return `<section class="panel"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h2>Trade</h2><button class="btn sm" data-act="open-link">${ic('link', 'sm')}From a shared link</button></div>
+    <p class="muted small" style="margin:4px 0 12px">Compared at ${(S.settings.priceSource || CONFIG.priceSource) === 'tcgplayer' ? 'TCGplayer' : 'Cardmarket'} prices.</p>
     <div class="trade">
-      <div><b>You give (from stock)</b><div class="tlist">${V.give.map((g, i) => line('give', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Search your stock below.</p>'}</div>
+      <div><b>You give (from stock)</b><div class="tlist">${V.give.map((g, i) => line('give', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Nothing yet. Search your stock or spares.</p>'}</div>
         <div class="ttotal"><span>Total</span><span class="price">${GBP.format(gv)}</span></div><div style="margin-top:8px">${stockFilterHtml('give')}</div><div class="tlist" id="v-list-give" style="max-height:260px;overflow:auto">${UI.vfilter?.give ? lotRows('give', filteredLots('give')) + spareRowsHtml('give') : ''}</div></div>
-      <div><b>You get</b><div class="tlist">${V.get.map((g, i) => line('get', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Search for the customer’s cards below.</p>'}</div>
+      <div><b>You get</b><div class="tlist">${V.get.map((g, i) => line('get', g, i)).join('') || '<p class="small muted" style="margin:6px 0">Nothing yet. Search their cards, or open their shared list.</p>'}</div>
         <div class="ttotal"><span>Total</span><span class="price">${GBP.format(rv)}</span></div><div style="margin-top:8px">${finderHtml('get', 'Card name or code, e.g. PBL 42')}</div></div>
     </div>
     ${V.give.length || V.get.length ? `<div class="verdict ${Math.abs(diff) < 0.5 ? '' : diff > 0 ? 'up' : 'down'}" style="margin-top:14px">${Math.abs(diff) < 0.5 ? 'About even' : diff > 0 ? `You come out ${GBP.format(diff)} ahead` : `You give ${GBP.format(-diff)} more than you get`}</div>
@@ -476,11 +506,8 @@ async function vendorAction(t, e) {
     case 'void': voidTxn(t.dataset.id, snapshot()); break;   // straight away, with Undo
     case 'move-spares': moveSpares(); break;
     case 'spare-to': {   // one spare copy: collection → stock → this sale / trade
-      const col = S.collections[t.dataset.col], id = t.dataset.card, sv = t.dataset.sv, c = S.cards[id], rec = col?.copies?.[id]?.[sv];
-      if (!col || !c || !rec || !sparesOf(col, c).some(s => s.v === sv)) { toast('That spare is no longer there', 'warn'); renderVendor(); return; }
-      const snap = snapshot(); rec.q -= 1;
-      const l = addToStock(id, sv === 'any' ? primaryVariant(c, col) : sv, rec.c, 1, rec.p ?? null, 'spares', rec.l || 'en');
-      syncOwned(col); col.updated = Date.now();
+      const col = S.collections[t.dataset.col], id = t.dataset.card, snap = snapshot(), l = spareToStock(col, id, t.dataset.sv);
+      if (!l) { toast('That spare is no longer there', 'warn'); renderVendor(); return; }
       if (t.dataset.ctx === 'give') { const g = V.give.find(x => x.lotId === l.id); if (g) g.q = Math.min(l.q, g.q + 1); else V.give.push({ lotId:l.id, q:1 }); }
       else { const b = V.basket.find(x => x.lotId === l.id); if (b) b.q = Math.min(l.q, b.q + 1); else V.basket.push({ lotId:l.id, q:1, unit:lotAsk(l) }); V.total = null; }
       vSave(); undoable(`Moved 1 spare from “${col.name}” into stock and added it to the ${t.dataset.ctx === 'give' ? 'trade' : 'sale'}`, snap);
@@ -505,6 +532,49 @@ async function vendorAction(t, e) {
     case 'stock-csv': download(`PokeBinder_stock_${today()}.csv`, stockCsv(), 'text/csv;charset=utf-8'); break;
     case 'ledger-csv': download(`PokeBinder_ledger_${V.range}_${today()}.csv`, ledgerCsv(ledgerIn(V.range)), 'text/csv;charset=utf-8'); break;
   }
+}
+function spareToStock(col, id, sv) {
+  const c = S.cards[id], rec = col?.copies?.[id]?.[sv]; if (!c || !rec || !sparesOf(col, c).some(s => s.v === sv)) return null;
+  rec.q -= 1; const l = addToStock(id, sv === 'any' ? primaryVariant(c, col) : sv, rec.c, 1, rec.p ?? null, 'spares', rec.l || 'en');
+  syncOwned(col); col.updated = Date.now(); return l;
+}
+/* ---------- a friend's or vendor's shared list → Trade / Buy ----------
+   Their list: the cards you ticked go to "You get" (or Buy, at their asking price). A want list: your matching stock,
+   or a spare from a collection, goes to "You give". Opening their two links one after the other fills both sides. */
+const shareGive = i => {   // what you could hand over for a card on someone's want list
+  const lots = Object.values(S.stock || {}).filter(l => l.cardId === i.id && (!i.variant || l.v === i.variant)).filter(l => (S.vendor?.give?.find(g => g.lotId === l.id)?.q || 0) < l.q);
+  if (lots.length) return { lot:lots[0], n:lots.reduce((n, l) => n + l.q, 0) };
+  const c = S.cards[i.id]; if (!c) return null;
+  for (const col of S.order.map(x => S.collections[x])) { if (!col.cardIds.includes(i.id)) continue;
+    const sp = sparesOf(col, c).find(s => !i.variant || (s.v === 'any' ? primaryVariant(c, col) : s.v) === i.variant); if (sp) return { col, sv:sp.v, n:sp.n }; }
+  return null;
+};
+async function shareCardId(i) {   // make sure the card exists on this device; returns its id here
+  if (S.cards[i.id]) return i.id;
+  if (i.src === 'P') { try { const [c] = await apiFetchAll(`id:"${i.id}"`); if (c) { mergeCard(c); return c.id; } } catch { /* try TCGdex */ } }
+  const sets = i.src === 'T' ? [[i.tdLang, i.tdSet]] : [...(Object.hasOwn(PT_TO_TD, i.set_id) ? PT_TO_TD[i.set_id] : []), i.set_id].map(s => ['en', s]);
+  for (const [lang, set] of sets) { try { const b = (await tdSet(lang, set))?.m?.[normNo(i.local || i.number)], j = b && await tdJson(lang, `/cards/${encodeURIComponent(b.id)}`); if (j) { const c = await tdToCard(j, lang); mergeCard(c); return c.id; } } catch { /* offline */ } }
+  return null;
+}
+async function useShared(to) {
+  const data = UI.share, picks = data ? data.items.filter((_, k) => UI.sharePick?.has(k)) : []; if (!picks.length) return;
+  initVendorState(); const V = S.vendor, snap = snapshot(), btns = $$('#share-view [data-act=share-use]'); btns.forEach(b => b.disabled = true);
+  let done = 0, failed = 0; const ids = [];
+  if (data.kind === 'want') {
+    for (const i of picks) { const g = shareGive(i), l = g?.lot || (g ? spareToStock(g.col, i.id, g.sv) : null); if (!l) { failed++; continue; }
+      const ex = V.give.find(x => x.lotId === l.id); if (ex) ex.q = Math.min(l.q, ex.q + 1); else V.give.push({ lotId:l.id, q:1 }); ids.push(l.cardId); done++; }
+  } else {
+    const got = []; for (let k = 0; k < picks.length; k += 6) got.push(...await Promise.all(picks.slice(k, k + 6).map(shareCardId)));
+    picks.forEach((i, k) => { const id = got[k]; if (!id) { failed++; return; }
+      const vv = i.variant || primaryVariant(S.cards[id]), lang = LANGS[i.lang] ? i.lang : 'en', list = to === 'buy' ? V.buy : V.get;
+      if (!list.some(x => x.cardId === id && x.v === vv && langOf(x) === (cardLang(id) || lang))) list.push({ cardId:id, v:vv, c:'NM', lang, q:1, ...(to === 'buy' ? { unit:i.gbp > 0 ? i.gbp : null } : {}) });
+      ids.push(id); done++; });
+  }
+  btns.forEach(b => b.disabled = false);
+  if (!done) { toast('Couldn’t load those cards. Check your connection and try again.', 'warn'); return; }
+  V.vtab = to === 'buy' ? 'buy' : 'trade'; UI.view = S.settings.view = 'vendor'; save(); closeShare(); window.scrollTo({ top:0 });
+  undoable(`${done} card${done === 1 ? '' : 's'} added to ${to === 'buy' ? 'Buy' : data.kind === 'want' ? 'You give' : 'You get'}${failed ? ` · ${failed} couldn't be added` : ''}`, snap);
+  if (await freshen(ids) && UI.view === 'vendor') renderVendor();
 }
 async function pickCard(ctx, id) {
   const c = (UI.vfind[ctx] || []).find(x => x.id === id) || S.cards[id]; if (!c) return;
@@ -531,10 +601,10 @@ function completeBuy() {
   const V = S.vendor; if (!V.buy.length) return;
   const snap = snapshot(), lines = [];
   for (const b of V.buy) { const lang = langOf(b), unit = b.unit ?? buyOffer(b.cardId, b.v, lang); if (unit == null) continue;
-    addToStock(b.cardId, b.v, b.c, b.q, unit, 'buy', lang); lines.push({ cardId:b.cardId, v:b.v, c:b.c, lang, q:b.q, unit, cost:unit }); }
+    lines.push(...receive(b, unit, 'buy', { unit })); }
   const total = lines.reduce((n, l) => n + l.unit * l.q, 0);
   record('buy', V.buyMethod, lines, total); V.buy = []; vSave();
-  undoable(`Bought ${lines.reduce((n, l) => n + l.q, 0)} card(s) for ${GBP.format(total)} — added to stock`, snap);
+  undoable(`Bought for ${GBP.format(total)}: ${receivedMsg(lines)}`, snap);
 }
 function completeTrade() {
   const V = S.vendor; if (!V.give.length || !V.get.length) return;
@@ -544,9 +614,9 @@ function completeTrade() {
     basis += (l.cost ?? lotMarket(l) ?? 0) * n; lines.push({ cardId:l.cardId, v:l.v, c:l.c, lang:langOf(l), q:n, unit:lotMarket(l) ?? 0, cost:l.cost ?? null, dir:'out' }); }
   const getVal = V.get.reduce((n, g) => n + (mktFor(g.cardId, g.v, langOf(g)) || 0) * g.q, 0);
   for (const g of V.get) { const m = mktFor(g.cardId, g.v, langOf(g)) || 0, unitCost = getVal > 0 ? round2(basis * (m / getVal)) : round2(basis / V.get.reduce((n, x) => n + x.q, 0));
-    addToStock(g.cardId, g.v, g.c, g.q, unitCost, 'trade', langOf(g)); lines.push({ cardId:g.cardId, v:g.v, c:g.c, lang:langOf(g), q:g.q, unit:m, cost:unitCost, dir:'in' }); }
+    lines.push(...receive(g, unitCost, 'trade', { unit:m, dir:'in' })); }
   record('trade', 'other', lines, getVal); V.give = []; V.get = []; vSave();
-  undoable('Trade applied — stock updated', snap);
+  undoable(`Trade done: ${receivedMsg(lines)}`, snap);
 }
 /* Spares → stock. A picker, not all-or-nothing: every spare is listed with its own quantity
    (defaults to all), so you can keep some back for trading or a second binder. */
@@ -636,7 +706,7 @@ function lotMarketNote() {
   const id = UI.lot?.cardId, v = $('#lot-v').value, lang = $('#lot-l').value || 'en', m = mktFor(id, v, lang), rp = rulePrice({ id, v, lang });
   $('#lot-market').innerHTML = `Market ${m != null ? GBP.format(m) : '—'}${cardLang(id) ? ` (${LANGS[cardLang(id)]} card — priced as ${LANGS[cardLang(id)]} already)` : lang !== 'en' && langFactor(lang) !== 1 ? ` (${Math.round(langFactor(lang) * 100)}% for ${LANGS[lang]})` : ''} ${priceAge(id)} · selling rule gives ${rp != null ? GBP.format(rp) : '—'}`;
   $('#lot-price').placeholder = rp != null ? rp.toFixed(2) : '£';
-  $('#lot-ppv').innerHTML = isPattern(v) ? patternValueHtml(id, v, true) : '';
+  $('#lot-ppv').innerHTML = isPattern(v) ? patternValueHtml(id, v, true) : fixHtml(id, v);
 }
 $('#lot-v').addEventListener('change', lotMarketNote);
 $('#lot-l').addEventListener('change', () => { lotMarketNote(); if ($('#lot-l').value === 'ja' && UI.lot?.cardId) refreshJpFor([UI.lot.cardId]).then(() => { if ($('#dlg-lot').open) lotMarketNote(); }); });
@@ -673,6 +743,7 @@ document.addEventListener('change', e => {
   else if (k === 'buyRound') V.buyRound = [0, 0.05, 0.1, 0.5, 1].includes(+el.value) ? +el.value : 0.1;
   else if (k === 'bu') { const n = vNum(el.value); if (V.buy[i]) V.buy[i].unit = n >= 0 && n < 1e5 && el.value.trim() !== '' ? round2(n) : null; }
   else if (k === 'buyv') { if (V.buy[i] && VARIANTS[el.value]) V.buy[i].v = el.value; }
+  else if (k === 'getto' || k === 'buyto') { const it = (k === 'getto' ? V.get : V.buy)[i]; if (it) it.to = S.collections[el.value] ? el.value : ''; }
   else if (k === 'getv') { if (V.get[i] && VARIANTS[el.value]) V.get[i].v = el.value; }
   else if (k === 'buyc') { if (V.buy[i] && CONDITIONS.includes(el.value)) V.buy[i].c = el.value; }
   else if (k === 'buyl') { if (V.buy[i] && LANGS[el.value]) { V.buy[i].lang = el.value; if (el.value === 'ja') { const id = V.buy[i].cardId; refreshJpFor([id]).then(() => renderVendor()); } } }
@@ -682,7 +753,7 @@ document.addEventListener('change', e => {
   else return;
   vSave();
 });
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('attn')) S.vendor.attnOpen = e.target.open; else if (e.target.matches?.('[data-buyopts]')) UI.buyOpts = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('attn')) S.vendor.attnOpen = e.target.open; else if (e.target.matches?.('[data-buyopts]')) UI.buyOpts = e.target.open; else if (e.target.matches?.('[data-stockmore]')) UI.stockMore = e.target.open; else if (e.target.dataset?.line && e.target.isConnected) { UI.lineOpen ||= new Set(); e.target.open ? UI.lineOpen.add(e.target.dataset.line) : UI.lineOpen.delete(e.target.dataset.line); } }, true);
 let vfT;
 document.addEventListener('input', e => {
   const ctx = e.target.dataset?.vfilter; if (!ctx) return;
@@ -804,7 +875,7 @@ function sanitizeVendor(st, cards) {
   for (const t of (Array.isArray(st?.ledger) ? st.ledger : []).slice(-20000)) {
     if (!t || !/^t_[a-z0-9]{1,30}$/.test(t.id) || !['sale', 'buy', 'trade'].includes(t.t) || isNaN(Date.parse(t.at))) continue;
     const lines = (Array.isArray(t.lines) ? t.lines : []).filter(l => l && cards[l.cardId]).slice(0, 500).map(l => ({ cardId:l.cardId, v:VARIANTS[l.v] ? l.v : 'normal', c:CONDITIONS.includes(l.c) ? l.c : '', lang:LANGS[l.lang] ? l.lang : 'en',
-      q:Math.max(1, Math.min(9999, Math.floor(numOr(l.q, 1)))), unit:num(l.unit, 0, 1e5) ?? 0, cost:num(l.cost, 0, 1e5), ...(l.dir === 'in' || l.dir === 'out' ? { dir:l.dir } : {}) }));
+      q:Math.max(1, Math.min(9999, Math.floor(numOr(l.q, 1)))), unit:num(l.unit, 0, 1e5) ?? 0, cost:num(l.cost, 0, 1e5), ...(l.dir === 'in' || l.dir === 'out' ? { dir:l.dir } : {}), ...(/^c_[a-z0-9]{1,40}$/.test(l.col) ? { col:l.col } : {}) }));
     if (!lines.length) continue;
     ledger.push({ id:t.id, t:t.t, at:new Date(t.at).toISOString(), method:METHODS[t.method] ? t.method : 'other', lines, total:num(t.total, 0, 1e7) ?? 0, note:str(t.note, 200), void:!!t.void });
   }
